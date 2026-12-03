@@ -1,7 +1,100 @@
----
-articleID: 11768
----
+# 实现图像处理
 
-import Content from '/extended_services/ai-effects/zh/windows-c/quick-starts/implement-basic-image-processing.mdx'
+- - -
 
-<Content />
+本节介绍如何使用 ZegoEffects SDK 创建对象、初始化环境，并处理输入图像。
+
+## 前提条件
+
+- 已 [集成 SDK](./import-the-sdk.mdx)。
+- 已获取 AI 美颜授权，详情见 [在线鉴权](./online-authentication.mdx)。
+
+## 使用步骤
+
+### 1. 创建 Effects 对象
+
+<Steps>
+<Step title="创建 Effects 对象">
+
+可以通过线上鉴权获取已授权的实例。下面的完整示例使用离线许可证内容。 详情见 [在线鉴权](./online-authentication.mdx)。
+
+</Step>
+</Steps>
+
+### 2. 初始化 Effects 对象
+
+<Steps>
+<Step title="初始化 Effects 对象">
+
+初始化的宽高使用实际输入尺寸。持续处理视频时只创建和初始化一次。
+
+</Step>
+<Step title="开启 AI 功能">
+
+环境就绪后开启所需效果并设置强度，例如磨皮。更多参数见 [美颜](../guides/face-beautification.mdx)。
+
+</Step>
+</Steps>
+
+### 3. 处理图像
+
+通过 RGB 或 YUV 内存接口处理图像。
+
+```c
+#include <stddef.h>
+#include "zego_effects_ext.h"
+
+int apply_smoothing(const char *license, unsigned char *bgra,
+                    unsigned int bytes, int width, int height) {
+    if (!license || !bgra || width <= 0 || height <= 0 ||
+        (unsigned long long)width * height * 4 > bytes) {
+        return 5000006;
+    }
+
+    zef_handle effects = NULL;
+    zego_effects_create(&effects, license);
+    if (!effects) return 5900007;
+
+    int code = zego_effects_ext_get_auth_status(effects);
+    if (code != 0) {
+        zego_effects_destroy(&effects);
+        return code;
+    }
+
+    zego_effects_init_env(effects, width, height);
+    if (!zego_effects_is_env_inited(effects)) {
+        zego_effects_destroy(&effects);
+        return 5000108;
+    }
+
+    struct zego_effects_smooth_param smooth = { .intensity = 50 };
+    zego_effects_set_smooth_param(effects, &smooth);
+    zego_effects_enable_smooth(effects, true);
+
+    struct zego_effects_video_frame_param frame = {
+        .width = width, .height = height,
+        .format = zego_effects_video_frame_format_bgra32,
+    };
+    struct zego_effects_ext_process_result result = {
+        .struct_size = sizeof(result),
+    };
+    int ret = zego_effects_ext_process_image_buffer_rgb(
+        effects, bgra, bytes, frame, &result);
+    if (ret == 0) ret = result.code;
+
+    // OUTPUT_VALID 时使用写回的画面，PASSTHROUGH 或 FAILED 时使用原帧。
+    zego_effects_uninit_env(effects);
+    zego_effects_destroy(&effects);
+    return ret;
+}
+```
+
+#### 处理 YUV 图像
+
+使用 `zego_effects_ext_process_image_buffer_yuv`。I420／YV12 提供三个平面，NV12／NV21 提供两个平面。输入宽高为正偶数。
+
+扩展处理函数调用成功后，结合 `code` 和 `disposition` 判断是否使用写回的输出。视频输出可能对应上一帧。
+
+### 4. 释放资源
+
+停止输入并等待已提交的处理任务结束后，再释放处理环境及 SDK 实例。使用 Electron RTC 插件时，先在所属通道注销插件。
