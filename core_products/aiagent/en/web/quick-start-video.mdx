@@ -175,10 +175,12 @@ Please ensure that the roomID, userID, and streamID are unique under one ZEGOCLO
 Browser camera capturing requires user authorization, and the page must be served over HTTPS (`localhost` excluded); otherwise, the camera permission cannot be obtained. It is recommended to call `checkSystemRequirements("camera")` before entering the room, and to create the stream only after a user gesture (for example, clicking a button) to comply with browser autoplay and permission policies.
 </Warning>
 
-```javascript title="Client login to room and publish a video stream" {15-20,22-23}
+```javascript title="Client login to room and publish a video stream" {16-21,23-24}
 const userId = ""; // User ID for logging in to the ZEGO Express SDK room
 const roomId = ""; // RTC Room ID
 const userStreamId = ""; // User stream push ID
+// Declare the local stream at module scope so that enterRoom and stopCall share the same instance
+let localStream = null;
 async function enterRoom() {
   try {
     // Generate RTC Token
@@ -190,7 +192,7 @@ async function enterRoom() {
     });
 
     // Create a local stream with camera video and microphone audio enabled
-    const localStream = await zg.createZegoStream({
+    localStream = await zg.createZegoStream({
       camera: {
         video: true,
         audio: true,
@@ -258,6 +260,15 @@ async function stopCall() {
 
     const data = await response.json();
     console.log("End call result:", data);
+
+    // Stop publishing, destroy the local stream, and log out of the room (localStream is a module-level variable and must be null-checked)
+    if (localStream) {
+      zg.stopPublishingStream(userStreamId);
+      zg.destroyStream(localStream);
+      localStream = null;
+    }
+    zg.logoutRoom(roomId);
+
     return data;
   } catch (error) {
     console.error("Failed to end call:", error);
@@ -265,10 +276,6 @@ async function stopCall() {
   }
 }
 stopCall();
-// Stop publishing, destroy the local stream, and log out of the room
-zg.stopPublishingStream(userStreamId);
-zg.destroyStream(localStream);
-zg.logoutRoom(roomId);
 ```
 
 Congratulations🎉! After completing the above steps, you can show something to the AI agent and ask questions, and the agent will answer based on the captured video frames and your voice.

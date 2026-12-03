@@ -175,10 +175,12 @@ async function startCall() {
 浏览器采集摄像头需要用户授权，且页面必须运行在 HTTPS 环境（`localhost` 除外），否则无法获取摄像头权限。建议在进入房间前先调用 `checkSystemRequirements("camera")` 检查摄像头权限，并在用户触发（例如点击按钮）后再创建流，以满足浏览器的自动播放与授权策略。
 </Warning>
 
-```javascript 客户端登录房间并推送视频流 {15-20,22-23}
+```javascript 客户端登录房间并推送视频流 {16-21,23-24}
 const userId = ""; // 登录 ZEGO Express SDK 房间用户ID
 const roomId = ""; // RTC 房间 ID
 const userStreamId = ""; // 用户推流 ID
+// 在模块级声明本地流，便于 enterRoom 与 stopCall 共享同一个实例
+let localStream = null;
 async function enterRoom() {
   try {
     // 生成 RTC Token
@@ -190,7 +192,7 @@ async function enterRoom() {
     });
 
     // 创建本地流，开启摄像头视频与麦克风音频
-    const localStream = await zg.createZegoStream({
+    localStream = await zg.createZegoStream({
       camera: {
         video: true,
         audio: true,
@@ -258,6 +260,15 @@ async function stopCall() {
 
     const data = await response.json();
     console.log("结束通话结果:", data);
+
+    // 停止推流、销毁本地流并退出房间（localStream 为模块级变量，需先判空）
+    if (localStream) {
+      zg.stopPublishingStream(userStreamId);
+      zg.destroyStream(localStream);
+      localStream = null;
+    }
+    zg.logoutRoom(roomId);
+
     return data;
   } catch (error) {
     console.error("结束通话失败:", error);
@@ -265,10 +276,6 @@ async function stopCall() {
   }
 }
 stopCall();
-// 停止推流、销毁本地流并退出房间
-zg.stopPublishingStream(userStreamId);
-zg.destroyStream(localStream);
-zg.logoutRoom(roomId);
 ```
 
 恭喜你🎉！完成以上步骤后，您就可以向智能体展示画面并提问，智能体会结合视频抽帧画面与语音内容回答您的问题。
