@@ -142,13 +142,39 @@ end
 ```
 </Step>
 <Step title="Request microphone and camera permissions at runtime">
+`main()` only starts the app and does not request permissions at launch; permissions should be requested on demand when the user taps "Start Video Call".
+
 ```dart
 import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
 
-void main() async {
-  WidgetsFlutterBinding.ensureInitialized();
+void main() {
+  runApp(const MyApp());
+}
 
+class MyApp extends StatelessWidget {
+  const MyApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      home: Scaffold(
+        body: Center(
+          child: Builder(
+            builder: (context) => ElevatedButton(
+              onPressed: () => startVideoCall(context),
+              child: const Text('Start Video Call'),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Called when the user taps "Start Video Call"
+Future<void> startVideoCall(BuildContext context) async {
   // Camera permission must be granted before calling enableCamera(true)
   final statuses = await [Permission.microphone, Permission.camera].request();
 
@@ -156,20 +182,22 @@ void main() async {
   final cameraGranted = statuses[Permission.camera]?.isGranted ?? false;
 
   if (!micGranted || !cameraGranted) {
-    // Not all permissions are granted. The video call cannot start.
+    // If either permission is denied, prompt the user and stop this call without exiting the app
     debugPrint('Microphone granted: $micGranted, camera granted: $cameraGranted, cannot start the video call');
-    // Where a UI context is available, you can also prompt the user, for example:
-    // ScaffoldMessenger.of(context).showSnackBar(
-    //   const SnackBar(content: Text('Please grant microphone and camera permissions before starting a video call')),
-    // );
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please grant microphone and camera permissions before starting a video call')),
+      );
+    }
     return;
   }
 
-  runApp(const MyApp());
+  // Both permissions are granted; proceed to log in to the room, enable the camera, and publish streams
+  await joinRoomAndPublish();
 }
 ```
 
-If either permission is denied, the video call cannot start: prompt the user and stop the subsequent flow to avoid entering the room or publishing streams without permission. Once both permissions are granted, enable the camera (`enableCamera(true)`) and publish streams.
+`startVideoCall()` continues only when both the microphone and camera permissions are `isGranted`; if either permission is denied, it prompts the user with a SnackBar and ends this call while keeping the app running instead of exiting. Once both permissions are granted, enable the camera (`enableCamera(true)`) and publish streams (the `joinRoomAndPublish()` logic in the "User logs in a RTC room and starts publishing a stream" section below).
 </Step>
 <Step title="Create and initialize ZegoExpressEngine">
 ```dart {2-3}
@@ -217,7 +245,7 @@ Future<Map<String, dynamic>> startCall() async {
 
 ### User logs in a RTC room and starts publishing a stream
 
-After a real user logs into the room, turn on the camera and publish the stream; if you need to display the local view, start the local preview afterwards.
+After a real user logs into the room, turn on the camera and publish the stream; if you need to display the local view, start the local preview afterwards. The following logic is wrapped in `joinRoomAndPublish()`, which is called by `startVideoCall()` after the permission check passes.
 
 <Note title="Note">
 In this scenario, AI echo cancellation should be enabled for better effects.

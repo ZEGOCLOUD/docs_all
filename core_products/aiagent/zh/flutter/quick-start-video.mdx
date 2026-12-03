@@ -143,13 +143,39 @@ end
 ```
 </Step>
 <Step title="运行时申请麦克风和摄像头权限">
+`main()` 只负责启动应用，不在启动时申请权限；权限应在用户点击“开始视频通话”时按需申请。
+
 ```dart
 import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
 
-void main() async {
-  WidgetsFlutterBinding.ensureInitialized();
+void main() {
+  runApp(const MyApp());
+}
 
+class MyApp extends StatelessWidget {
+  const MyApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      home: Scaffold(
+        body: Center(
+          child: Builder(
+            builder: (context) => ElevatedButton(
+              onPressed: () => startVideoCall(context),
+              child: const Text('开始视频通话'),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 用户点击“开始视频通话”时调用
+Future<void> startVideoCall(BuildContext context) async {
   // 摄像头权限申请需在调用 enableCamera(true) 之前完成
   final statuses = await [Permission.microphone, Permission.camera].request();
 
@@ -157,20 +183,22 @@ void main() async {
   final cameraGranted = statuses[Permission.camera]?.isGranted ?? false;
 
   if (!micGranted || !cameraGranted) {
-    // 权限未全部授予，无法开始视频通话。
+    // 任一权限未授予：提示用户并终止本次通话，不退出应用
     debugPrint('麦克风权限：$micGranted，摄像头权限：$cameraGranted，无法开始视频通话');
-    // 在有 UI 上下文的场景中，也可以提示用户，例如：
-    // ScaffoldMessenger.of(context).showSnackBar(
-    //   const SnackBar(content: Text('请授予麦克风和摄像头权限后再开始视频通话')),
-    // );
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('请授予麦克风和摄像头权限后再开始视频通话')),
+      );
+    }
     return;
   }
 
-  runApp(const MyApp());
+  // 权限已全部授予，继续登录房间、开启摄像头并推流
+  await joinRoomAndPublish();
 }
 ```
 
-任一权限未授予时，无法开始视频通话；应提示用户并停止后续流程，避免在无权限的情况下进入房间或推流。权限全部授予后，再开启摄像头（`enableCamera(true)`）并推流。
+`startVideoCall()` 中只有麦克风和摄像头权限都 `isGranted` 时才继续执行后续流程；任一权限未授予时，通过 SnackBar 提示用户并终止本次通话，应用本身保持运行，不会退出。权限全部授予后，再开启摄像头（`enableCamera(true)`）并推流（即下方“用户进入房间并推流”中的 `joinRoomAndPublish()` 逻辑）。
 </Step>
 <Step title="创建并初始化 ZegoExpressEngine">
 ```dart {2-3}
@@ -218,7 +246,7 @@ Future<Map<String, dynamic>> startCall() async {
 
 ### 用户进入房间并推流
 
-真实用户登录房间后，开启摄像头并推流；如需展示本地画面，再启动预览。
+真实用户登录房间后，开启摄像头并推流；如需展示本地画面，再启动预览。以下逻辑封装为 `joinRoomAndPublish()`，由前面的 `startVideoCall()` 在权限校验通过后调用。
 
 <Note title="说明">
 在此场景下需要开启 AI 回声消除以获得更好的效果。

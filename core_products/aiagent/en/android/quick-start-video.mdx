@@ -20,7 +20,7 @@ This document explains how to quickly integrate the client SDK (ZEGO Express SDK
 Compared with [Quick Start Voice Call](./quick-start.mdx), a video call mainly differs in three aspects:
 - Server: when creating an AI agent instance, you must enable multimodal input through `InputModalityConfig` (`Modality` includes `Image` and snapshotting is enabled) so that the AI agent can reply based on the user's video frames.
 - Model: the LLM configured when registering the AI agent must support image input.
-- Client: the Android client must additionally request camera permission, enable the camera and start local preview before publishing a stream, and publish a stream that contains video.
+- Client: the Android client must additionally request camera permission, enable the camera before publishing a stream, and publish a stream that contains video (local preview is optional and does not affect publishing).
 </Note>
 
 ## Prerequisites
@@ -117,6 +117,10 @@ Navigate to the "app/src/main" directory, open the "AndroidManifest.xml" file, a
 <Step title="Request Recording and Camera Permissions Together at Runtime">
 Request both the recording and camera permissions at once, and read the result of each permission in the callback. Log in to the room and start camera stream publishing only after both permissions are granted; if either permission is denied, prompt the user and stop the subsequent video call flow.
 
+<Note title="Note">
+`loginRoom(userId, userName, token, callback)` called in the callback is the login-and-publish example described in the "User logs in a RTC room and starts publishing a stream" section below. In your actual integration, get a token from your server first, then call this method with `userId`, `userName`, and `token` to log in and publish a stream that contains video.
+</Note>
+
 ```java
 private final ActivityResultLauncher<String[]> requestPermissionLauncher = registerForActivityResult(
     new ActivityResultContracts.RequestMultiplePermissions(), new ActivityResultCallback<Map<String, Boolean>>() {
@@ -126,7 +130,8 @@ private final ActivityResultLauncher<String[]> requestPermissionLauncher = regis
             boolean cameraGranted = Boolean.TRUE.equals(result.get(Manifest.permission.CAMERA));
             if (audioGranted && cameraGranted) {
                 // Both permissions are granted; log in to the room and start camera stream publishing
-                loginRoomAndStartPublishing();
+                // The implementation of loginRoom(...) is shown in the "User logs in a RTC room and starts publishing a stream" section below
+                loginRoom(userId, userName, token, null);
             } else {
                 // Either permission is denied; prompt the user and stop the subsequent video call flow
                 Toast.makeText(getApplicationContext(),
@@ -188,7 +193,7 @@ private void start() {
 
 ### User logs in a RTC room and starts publishing a stream
 
-After confirming that both the recording and camera permissions are granted, the real user logs into the room, enables the camera, and starts publishing a stream.
+After confirming that both the recording and camera permissions are granted, the real user logs into the room, enables the camera, and starts publishing a stream. The `loginRoom(...)` below is the login-and-publish method called in the permission callback: after a successful login it enables the camera, optionally starts local preview, and publishes a stream that contains video.
 
 <Note title="Note">
 In this scenario, AI echo cancellation should be enabled for better effects.
@@ -204,7 +209,7 @@ Please ensure that the roomID, userID, and streamID are unique under one ZEGOCLO
 </Note>
 
 <Warning title="Warning">
-After setting `HIGH_QUALITY_CHATROOM`, the camera is disabled by default. For a video call, you must call `enableCamera(true)` to enable the camera and call `startPreview()` to start local preview before publishing a stream; otherwise the published stream contains audio only. For a voice-only call, keep the camera disabled to avoid additional video traffic costs caused by video capture and stream publishing.
+After setting `HIGH_QUALITY_CHATROOM`, the camera is disabled by default. For a video call, you must call `enableCamera(true)` to enable the camera before publishing a stream; otherwise the published stream contains audio only. Local preview is optional and does not affect publishing: only call `startPreview(new ZegoCanvas(localView))` when you need to display the local video on the screen. For a voice-only call, keep the camera disabled to avoid additional video traffic costs caused by video capture and stream publishing.
 </Warning>
 
 ```java title="Client login to room and publish a stream" {5,6,12-17,25,30,36-40}
@@ -239,8 +244,10 @@ private void loginRoom(String userId, String userName, String token,
             if (errorCode == 0) {
                 // Enable the camera
                 ZegoExpressEngine.getEngine().enableCamera(true);
-                // To display the local video, pass the local preview view (localView is the preview view on your page)
-                ZegoExpressEngine.getEngine().startPreview(new ZegoCanvas(localView));
+                // To display the local video, start the preview (preview is optional and does not affect publishing)
+                if (localView != null) {
+                    ZegoExpressEngine.getEngine().startPreview(new ZegoCanvas(localView));
+                }
                 // Start publishing a stream that contains video after successful login
                 ZegoExpressEngine.getEngine().startPublishingStream(userStreamID);
                 // Set microphone mute status, false means unmuted, true means muted
