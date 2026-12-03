@@ -206,30 +206,42 @@ async function startCall() {
 视频通话会启动摄像头采集与视频推流，产生额外的视频流量与抽帧处理费用。若不进行视频通话，请在推流时将 `enableCamera` 设置为 `false`，避免产生额外费用。
 </Warning>
 
-```javascript 客户端登录房间并推流 {16-17}
+以下代码需写在同一个 `Page` 中，`enterRoom`、`stopCall`、事件回调等都作为页面方法定义，保证 `this` 指向页面实例，`this.selectComponent('#zegoPusher')` 才能正确获取到组件实例。
+
+```javascript 客户端登录房间并推流 {24,26}
 const userId = "" // 登录 ZEGO Express SDK房间用户ID
 const roomId = "" // RTC 房间 ID
 const userStreamId = "" // 用户推流 ID
-async function enterRoom() {
-  try {
-    // 生成 RTC Token
-    const token = await Api.getToken();
-    // 登录房间
-    await zg.loginRoom(roomId, token, {
-      userID: userId,
-      userName: "",
-    });
 
-    // 获取推流组件实例
-    const zegoPusher = this.selectComponent("#zegoPusher");
-    // 推送本地音视频流（开启摄像头）
-    await zegoPusher.startPush(zg, userStreamId, {}, {enableCamera: true, mode: 'RTC'});
-  } catch (error) {
-    console.error("进入房间失败:", error);
-    throw error;
-  }
-}
-enterRoom()
+Page({
+  data: {
+    zegoPlayerList: []
+  },
+  onLoad() {
+    // 注册远端流更新事件回调（见“拉智能体流”章节）
+    this.setupEvent();
+  },
+  async enterRoom() {
+    try {
+      // 生成 RTC Token
+      const token = await Api.getToken();
+      // 登录房间
+      await zg.loginRoom(roomId, token, {
+        userID: userId,
+        userName: "",
+      });
+
+      // 通过页面实例获取推流组件实例
+      const zegoPusher = this.selectComponent("#zegoPusher");
+      // 推送本地音视频流（开启摄像头）
+      await zegoPusher.startPush(zg, userStreamId, {}, {enableCamera: true, mode: 'RTC'});
+    } catch (error) {
+      console.error("进入房间失败:", error);
+      throw error;
+    }
+  },
+  // setupEvent、stopCall 等其余页面方法见后续章节
+});
 ```
 
 #### 微信小程序摄像头权限
@@ -263,9 +275,10 @@ async function ensureCameraPermission() {
 
 默认只有一个真实用户及智能体在同一个房间内，所以拉流时默认新增的就是智能体流。
 
-```javascript 客户端拉智能体的流 {19}
-// 监听远端流更新事件
-function setupEvent() {
+```javascript 客户端拉智能体的流 {19,22}
+// setupEvent 为 Page 页面方法，在 onLoad 中通过 this.setupEvent() 调用
+// 箭头函数回调继承 setupEvent 的 this，即页面实例，因此 this.setData / this.selectComponent 均可用
+setupEvent() {
   zg.on("roomStreamUpdate",
     async (roomID, updateType, streamList) => {
       if (updateType === "ADD" && streamList.length > 0) {
@@ -280,9 +293,11 @@ function setupEvent() {
             this.setData({
               zegoPlayerList: [...this.data.zegoPlayerList, zegoPlayerAttr]
             }, async () => {
-              const zegoPlayer = wxContext.selectComponent(`#${zegoPlayerAttr.componentID}`);
+              // 通过页面实例获取拉流组件实例
+              const zegoPlayer = this.selectComponent(`#${zegoPlayerAttr.componentID}`);
               if (zegoPlayer) {
-                await zg.startPlayingStream(zegoPlayer, stream.streamID);
+                // 调用拉流组件的播放方法
+                await zegoPlayer.startPlay(zg, stream.streamID);
               }
             })
           }
@@ -301,9 +316,9 @@ function setupEvent() {
 
 客户端调用退出登录接口退出房间，并停止推拉流。同时通知业务后台本次通话结束。业务后台收到结束通话通知后会删除智能体实例，智能体实例会自动退出房间并停止推拉流。这样一次完整的互动就结束了。
 
-```javascript {4,26}
-// 退出房间
-async function stopCall() {
+```javascript {3,17-23}
+// stopCall 为 Page 页面方法，this 指向页面实例
+async stopCall() {
   try {
     const response = await fetch(`${YOUR_SERVER_URL}/api/stop`, { // YOUR_SERVER_URL 为您的业务后台地址
       method: 'POST',
@@ -314,21 +329,27 @@ async function stopCall() {
 
     const data = await response.json();
     console.log('结束通话结果:', data);
+
+    // 停止推流，userStreamId 需与推流时使用的流 ID 一致
+    zg.stopPublishingStream(userStreamId);
+    // 停止拉流，逐个调用 zego-player 组件实例的停止方法
+    const zegoPlayerList = this.data.zegoPlayerList;
+    for (const player of zegoPlayerList) {
+      const zegoPlayer = this.selectComponent(`#${player.componentID}`);
+      if (zegoPlayer) {
+        zegoPlayer.stopPlay();
+      }
+    }
+    zg.logoutRoom();
+    // 清空播放组件列表
+    this.setData({ zegoPlayerList: [] });
+
     return data;
   } catch (error) {
     console.error('结束通话失败:', error);
     throw error;
   }
 }
-stopCall();
-// userStreamId 需与推流时使用的流 ID 一致
-zg.stopPublishingStream(userStreamId);
-if (zegoPlayerList.length) {
-  for (const player of zegoPlayerList) {
-    zg.stopPlayingStream(player.playerId);
-  }
-}
-zg.logoutRoom();
 ```
 
 以上就是您实现与智能体进行实时视频互动的完整核心流程。
@@ -346,6 +367,7 @@ zg.logoutRoom();
 </div>
 
 ```javascript
+// 在 Page 页面方法中调用，this 指向页面实例
 const zegoPusher = this.selectComponent("#zegoPusher");
 // 推送本地音视频流，设置推流模式为 RTC
 // !mark
