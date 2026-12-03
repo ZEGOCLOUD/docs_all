@@ -218,7 +218,7 @@ You can notify your server to start the call immediately after the real user ent
 
 <Accordion title="Sample Code for Notifying Your Server" defaultOpen="false">
 
-<Note title="Note">In the following example, roomID, userID, streamID and other parameters are not passed when notifying your server to start the call because fixed values have been agreed between the client and your server in this example. In actual use, please pass the real parameters according to your business requirements.</Note>
+<Note title="Note">In the following example, roomID, userID, streamID and other parameters are not passed when notifying your server to start the call because fixed values have been agreed between the client and your server in this example. In actual use, please pass the real parameters according to your business requirements. `startCall()` is first called by `joinRoomAndPublish()` below before the user enters the room; a returned `code` of `0` indicates that your server has successfully created the AI agent instance.</Note>
 
 ```dart
 // Notify your server to start call
@@ -245,7 +245,7 @@ Future<Map<String, dynamic>> startCall() async {
 
 ### User logs in a RTC room and starts publishing a stream
 
-After a real user logs into the room, turn on the camera and publish the stream; if you need to display the local view, start the local preview afterwards. The following logic is wrapped in `joinRoomAndPublish()`, which is called by `startVideoCall()` after the permission check passes.
+After a real user logs into the room, turn on the camera and publish the stream; if you need to display the local view, start the local preview afterwards. The following logic is wrapped in `joinRoomAndPublish()`, which is called by `startVideoCall()` after the permission check passes. It runs in this order: call `startCall()` to notify your server to create the AI agent instance, get the token and log in to the RTC room, call `enableCamera(true)` to turn on the camera, and call `startPublishingStream(_userStreamId)` to publish the audio and video stream.
 
 <Note title="Note">
 In this scenario, AI echo cancellation should be enabled for better effects.
@@ -264,68 +264,96 @@ Please ensure that the roomID, userID, and streamID are unique under one ZEGOCLO
 In the `HighQualityChatroom` scenario, the camera is disabled by default. For a video call, you must call `enableCamera(true)` proactively to capture and publish video. If a call only needs voice, keep the camera disabled to avoid additional video traffic costs caused by enabling video capture and publishing.
 </Warning>
 
-```dart title="Client login to room and publish a stream" {11-21,25-27,30-33,40,54-58}
+```dart title="Client login to room and publish a stream"
 final String _userId = 'user_id_1';
 final String _roomId = 'room_id_1';
 final String _userStreamId = 'user_stream_id_1';
 
-/// Generate RTC Token
-final token = await getToken();
-if (token.isEmpty) {
-  return false;
+/// Get the RTC Token from your server. Refer to "Using Token Authentication" for the real implementation; returns an empty string on failure.
+Future<String> getToken() async {
+  try {
+    final response = await http.post(
+      Uri.parse('$_currentBaseUrl/api/token'),
+      headers: {'Content-Type': 'application/json'},
+    );
+    if (response.statusCode == 200) {
+      final json = jsonDecode(response.body);
+      return json['data']?['token'] as String? ?? '';
+    }
+  } catch (e) {
+    debugPrint('Failed to get token: $e');
+  }
+  return '';
 }
 
-/// The following is used for answering delay optimization, you need to integrate the corresponding version of ZegoExpressEngine sdk, please contact ZEGOCLOUD technical support
-ZegoExpressEngine.setEngineConfig(
-  ZegoEngineConfig(
-    advancedConfig: {
-      /**This configuration is used for volume ducking**/
-      'set_audio_volume_ducking_mode': '1',
-      /**This configuration is used for adaptive playback volume**/
-      'enable_rnd_volume_adaptive': 'true'
-    },
-  ),
-);
+/// Log in to the room and publish a stream. Called by startVideoCall() after the permission check passes.
+Future<bool> joinRoomAndPublish() async {
+  /// 1. Notify your server to start the call; the server then creates the AI agent instance with multimodal input enabled
+  final startResult = await startCall();
+  if (startResult['code'] != 0) {
+    debugPrint('Failed to create the AI agent instance: ${startResult['message']}');
+    return false;
+  }
 
+  /// 2. Generate the RTC Token
+  final token = await getToken();
+  if (token.isEmpty) {
+    return false;
+  }
 
-/// Enable 3A
-ZegoExpressEngine.instance.enableAGC(true);
-ZegoExpressEngine.instance.enableAEC(true);
-if (!kIsWeb) {
-  ZegoExpressEngine.instance.setAECMode(ZegoAECMode.AIBalanced);
-
-  /// This setting only affects AEC (echo cancellation). Here we set it to ModeGeneral, which uses our proprietary echo cancellation, which is more controllable.
-  /// If other options are selected, it might use the system's echo cancellation, which may work better on iPhones but could be less effective on some Android devices.
-  ZegoExpressEngine.instance.setAudioDeviceMode(
-    ZegoAudioDeviceMode.General,
+  /// 3. The following is used for answering delay optimization, you need to integrate the corresponding version of ZegoExpressEngine sdk, please contact ZEGOCLOUD technical support
+  ZegoExpressEngine.setEngineConfig(
+    ZegoEngineConfig(
+      advancedConfig: {
+        /**This configuration is used for volume ducking**/
+        'set_audio_volume_ducking_mode': '1',
+        /**This configuration is used for adaptive playback volume**/
+        'enable_rnd_volume_adaptive': 'true'
+      },
+    ),
   );
-}
-ZegoExpressEngine.instance.enableANS(true);
-ZegoExpressEngine.instance.setANSMode(ZegoANSMode.Medium);
 
-/// Login to room
-final user = ZegoUser(_userId, _userId);
-final roomConfig = ZegoRoomConfig.defaultConfig()
-  ..isUserStatusNotify = true
-  ..token = token;
-final loginResult = await ZegoExpressEngine.instance.loginRoom(
-  _roomId,
-  user,
-  config: roomConfig,
-);
-if (0 != loginResult.errorCode && 1002001 != loginResult.errorCode) {
-  return false;
-}
 
-/// Start publishing stream (open microphone)
-await ZegoExpressEngine.instance.muteMicrophone(false);
-/// Turn on the camera
-await ZegoExpressEngine.instance.enableCamera(true);
-/// Publish the stream that contains video
-await ZegoExpressEngine.instance.startPublishingStream(_userStreamId);
-/// Start local preview only if you want to display the local view (preview is not a prerequisite for publishing)
-await ZegoExpressEngine.instance.startPreview();
-```
+  /// Enable 3A
+  ZegoExpressEngine.instance.enableAGC(true);
+  ZegoExpressEngine.instance.enableAEC(true);
+  if (!kIsWeb) {
+    ZegoExpressEngine.instance.setAECMode(ZegoAECMode.AIBalanced);
+
+    /// This setting only affects AEC (echo cancellation). Here we set it to ModeGeneral, which uses our proprietary echo cancellation, which is more controllable.
+    /// If other options are selected, it might use the system's echo cancellation, which may work better on iPhones but could be less effective on some Android devices.
+    ZegoExpressEngine.instance.setAudioDeviceMode(
+      ZegoAudioDeviceMode.General,
+    );
+  }
+  ZegoExpressEngine.instance.enableANS(true);
+  ZegoExpressEngine.instance.setANSMode(ZegoANSMode.Medium);
+
+  /// 4. Login to room
+  final user = ZegoUser(_userId, _userId);
+  final roomConfig = ZegoRoomConfig.defaultConfig()
+    ..isUserStatusNotify = true
+    ..token = token;
+  final loginResult = await ZegoExpressEngine.instance.loginRoom(
+    _roomId,
+    user,
+    config: roomConfig,
+  );
+  if (0 != loginResult.errorCode && 1002001 != loginResult.errorCode) {
+    return false;
+  }
+
+  /// 5. Start publishing stream (open microphone)
+  await ZegoExpressEngine.instance.muteMicrophone(false);
+  /// Turn on the camera to capture video frames
+  await ZegoExpressEngine.instance.enableCamera(true);
+  /// Publish the stream that contains video
+  await ZegoExpressEngine.instance.startPublishingStream(_userStreamId);
+  /// 6. Start local preview only if you want to display the local view (preview is not a prerequisite for publishing)
+  await ZegoExpressEngine.instance.startPreview();
+
+  return true;
+}
 
 <Note title="Note">
 `startPreview` only affects local preview and does not publish any stream. To display your own view in the UI, get a view through `CanvasView` and pass a `ZegoCanvas` to `startPreview`:

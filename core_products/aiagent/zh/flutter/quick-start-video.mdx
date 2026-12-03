@@ -219,7 +219,7 @@ await ZegoExpressEngine.createEngineWithProfile(
 
 <Accordion title="通知业务后台的示例代码" defaultOpen="false">
 
-<Note title="说明">以下示例在通知业务后台开始通话时，并没有传递 roomID、userID、streamID 等参数，是因为本示例客户端与业务后台约定好了固定值。实际使用时，请根据业务需求传递对应的参数。</Note>
+<Note title="说明">以下示例在通知业务后台开始通话时，并没有传递 roomID、userID、streamID 等参数，是因为本示例客户端与业务后台约定好了固定值。实际使用时，请根据业务需求传递对应的参数。`startCall()` 由下方 `joinRoomAndPublish()` 在进入房间前首先调用，返回 `code` 为 `0` 表示业务后台已成功创建智能体实例。</Note>
 
 ```dart
 // 通知业务后台开始通话
@@ -246,7 +246,7 @@ Future<Map<String, dynamic>> startCall() async {
 
 ### 用户进入房间并推流
 
-真实用户登录房间后，开启摄像头并推流；如需展示本地画面，再启动预览。以下逻辑封装为 `joinRoomAndPublish()`，由前面的 `startVideoCall()` 在权限校验通过后调用。
+真实用户登录房间后，开启摄像头并推流；如需展示本地画面，再启动预览。以下逻辑封装为 `joinRoomAndPublish()`，由前面的 `startVideoCall()` 在权限校验通过后调用，内部依次完成：调用 `startCall()` 通知业务后台创建智能体实例 → 获取 Token 并登录 RTC 房间 → `enableCamera(true)` 开启摄像头 → `startPublishingStream(_userStreamId)` 推送音视频流。
 
 <Note title="说明">
 在此场景下需要开启 AI 回声消除以获得更好的效果。
@@ -265,68 +265,96 @@ Future<Map<String, dynamic>> startCall() async {
 `HighQualityChatroom` 场景下摄像头默认处于关闭状态，视频通话必须主动调用 `enableCamera(true)` 才会采集并推送视频。若某次通话只需要语音，请保持摄像头关闭，避免因启动视频采集与推流而产生额外的视频流量费用。
 </Warning>
 
-```dart title="客户端登录房间并推流" {11-21,25-27,30-33,40,54-58}
+```dart title="客户端登录房间并推流"
 final String _userId = 'user_id_1';
 final String _roomId = 'room_id_1';
 final String _userStreamId = 'user_stream_id_1';
 
-/// 生成 RTC Token
-final token = await getToken();
-if (token.isEmpty) {
-  return false;
+/// 从业务后台获取 RTC Token，具体接口请参考“使用 Token 鉴权”，获取失败时返回空字符串
+Future<String> getToken() async {
+  try {
+    final response = await http.post(
+      Uri.parse('$_currentBaseUrl/api/token'),
+      headers: {'Content-Type': 'application/json'},
+    );
+    if (response.statusCode == 200) {
+      final json = jsonDecode(response.body);
+      return json['data']?['token'] as String? ?? '';
+    }
+  } catch (e) {
+    debugPrint('获取 Token 失败：$e');
+  }
+  return '';
 }
 
-/// 下面用来做应答延迟优化的，需要集成对应版本的ZegoExpressEngine sdk，请联系即构同学
-ZegoExpressEngine.setEngineConfig(
-  ZegoEngineConfig(
-    advancedConfig: {
-      /**该配置是用来做音量闪避的**/
-      'set_audio_volume_ducking_mode': '1',
-      /**该配置是用来做播放音量自适用**/
-      'enable_rnd_volume_adaptive': 'true'
-    },
-  ),
-);
+/// 进入房间并推流，由 startVideoCall() 在权限校验通过后调用
+Future<bool> joinRoomAndPublish() async {
+  /// 1. 通知业务后台开始通话，业务后台据此创建智能体实例并开启多模态输入
+  final startResult = await startCall();
+  if (startResult['code'] != 0) {
+    debugPrint('创建智能体实例失败：${startResult['message']}');
+    return false;
+  }
 
+  /// 2. 生成 RTC Token
+  final token = await getToken();
+  if (token.isEmpty) {
+    return false;
+  }
 
-/// 启用3A
-ZegoExpressEngine.instance.enableAGC(true);
-ZegoExpressEngine.instance.enableAEC(true);
-if (!kIsWeb) {
-  ZegoExpressEngine.instance.setAECMode(ZegoAECMode.AIBalanced);
-
-  /// 这个设置只影响AEC（回声消除），我们这里设置为ModeGeneral，是会走我们自研的回声消除，这比较可控，
-  /// 如果其他选项，可能会走系统的回声消除，这在iphone手机上效果可能会更好，但如果在一些android机上效果可能不好
-  ZegoExpressEngine.instance.setAudioDeviceMode(
-    ZegoAudioDeviceMode.General,
+  /// 3. 下面用来做应答延迟优化的，需要集成对应版本的ZegoExpressEngine sdk，请联系即构同学
+  ZegoExpressEngine.setEngineConfig(
+    ZegoEngineConfig(
+      advancedConfig: {
+        /**该配置是用来做音量闪避的**/
+        'set_audio_volume_ducking_mode': '1',
+        /**该配置是用来做播放音量自适用**/
+        'enable_rnd_volume_adaptive': 'true'
+      },
+    ),
   );
-}
-ZegoExpressEngine.instance.enableANS(true);
-ZegoExpressEngine.instance.setANSMode(ZegoANSMode.Medium);
 
-/// 登录房间
-final user = ZegoUser(_userId, _userId);
-final roomConfig = ZegoRoomConfig.defaultConfig()
-  ..isUserStatusNotify = true
-  ..token = token;
-final loginResult = await ZegoExpressEngine.instance.loginRoom(
-  _roomId,
-  user,
-  config: roomConfig,
-);
-if (0 != loginResult.errorCode && 1002001 != loginResult.errorCode) {
-  return false;
-}
 
-/// 开始推流（打开麦克风）
-await ZegoExpressEngine.instance.muteMicrophone(false);
-/// 开启摄像头
-await ZegoExpressEngine.instance.enableCamera(true);
-/// 推送包含视频的流
-await ZegoExpressEngine.instance.startPublishingStream(_userStreamId);
-/// 如需展示本地画面，再启动本地预览（预览不是推流的前置条件）
-await ZegoExpressEngine.instance.startPreview();
-```
+  /// 启用3A
+  ZegoExpressEngine.instance.enableAGC(true);
+  ZegoExpressEngine.instance.enableAEC(true);
+  if (!kIsWeb) {
+    ZegoExpressEngine.instance.setAECMode(ZegoAECMode.AIBalanced);
+
+    /// 这个设置只影响AEC（回声消除），我们这里设置为ModeGeneral，是会走我们自研的回声消除，这比较可控，
+    /// 如果其他选项，可能会走系统的回声消除，这在iphone手机上效果可能会更好，但如果在一些android机上效果可能不好
+    ZegoExpressEngine.instance.setAudioDeviceMode(
+      ZegoAudioDeviceMode.General,
+    );
+  }
+  ZegoExpressEngine.instance.enableANS(true);
+  ZegoExpressEngine.instance.setANSMode(ZegoANSMode.Medium);
+
+  /// 4. 登录房间
+  final user = ZegoUser(_userId, _userId);
+  final roomConfig = ZegoRoomConfig.defaultConfig()
+    ..isUserStatusNotify = true
+    ..token = token;
+  final loginResult = await ZegoExpressEngine.instance.loginRoom(
+    _roomId,
+    user,
+    config: roomConfig,
+  );
+  if (0 != loginResult.errorCode && 1002001 != loginResult.errorCode) {
+    return false;
+  }
+
+  /// 5. 开始推流（打开麦克风）
+  await ZegoExpressEngine.instance.muteMicrophone(false);
+  /// 开启摄像头，采集视频画面
+  await ZegoExpressEngine.instance.enableCamera(true);
+  /// 推送包含视频的流
+  await ZegoExpressEngine.instance.startPublishingStream(_userStreamId);
+  /// 6. 如需展示本地画面，再启动本地预览（预览不是推流的前置条件）
+  await ZegoExpressEngine.instance.startPreview();
+
+  return true;
+}
 
 <Note title="说明">
 `startPreview` 只影响本地画面预览，不会推流；如需在界面上展示自己的画面，还需要通过 `CanvasView` 获取视图并传入 `ZegoCanvas`：

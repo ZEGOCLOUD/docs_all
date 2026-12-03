@@ -176,11 +176,11 @@ sequenceDiagram
 
 权限分流规则：
 
-- **摄像头已授权**：进行视频通话，推送音视频流。
+- **摄像头已授权**：进行视频通话，推送音视频流。视频通话同时需要麦克风，创建实例前还需检查麦克风权限，麦克风未授权则提示用户并终止。
 - **摄像头被拒绝**：先检查麦克风权限。
     - 麦克风已授权：降级为语音通话，并显式调用 `enableCamera:NO` 关闭摄像头。
     - 麦克风也被拒绝：提示用户前往系统设置开启权限，终止本次通话——不登录房间、不推流。
-- **通话模式要传给后台**：通知业务后台开始通话时，需要在 `/api/start` 请求中带上通话模式（`video` / `voice`），后台才能按对应模式创建智能体实例（`video` 需要开启多模态输入，`voice` 按语音配置创建）。
+- **通话模式要传给后台**：通知业务后台开始通话时，需要在 `/api/start` 请求中带上通话模式（`video` / `voice`），以及本次通话实际的 `user_id`、`room_id`、`user_stream_id`；后台按 `mode` 决定是否开启多模态输入（`video` 开启，`voice` 不开启）。
 
 ```oc
 // 通话模式：视频 / 语音
@@ -193,8 +193,15 @@ typedef NS_ENUM(NSInteger, CallMode) {
 - (void)startCall {
     [self requestCameraPermissionWithCompletion:^(BOOL cameraGranted) {
         if (cameraGranted) {
-            // 摄像头已授权，直接进行视频通话
-            [self startCallWithMode:CallModeVideo];
+            // 摄像头已授权：视频通话同样需要麦克风，创建实例前再检查麦克风权限
+            [self requestMicrophonePermissionWithCompletion:^(BOOL micGranted) {
+                if (!micGranted) {
+                    // 摄像头已授权但麦克风被拒绝：视频通话无法采集音频，提示用户并终止
+                    [self showPermissionAlertWithMessage:@"视频通话需要麦克风权限，请在 设置 > 隐私与安全性 > 麦克风 中开启"];
+                    return;
+                }
+                [self startCallWithMode:CallModeVideo];
+            }];
             return;
         }
         // 摄像头被拒绝，先检查麦克风权限
@@ -220,7 +227,13 @@ typedef NS_ENUM(NSInteger, CallMode) {
             // 创建智能体实例失败，终止本次通话
             return;
         }
-        [self loginRoomAndPublish:nil];
+        // 传入有效回调，进房成功/失败都能安全处理
+        [self loginRoomAndPublish:^(BOOL success, NSString *message) {
+            if (!success) {
+                // 进房失败，可在此提示用户
+                NSLog(@"login room failed: %@", message);
+            }
+        }];
     }];
 }
 
@@ -252,13 +265,13 @@ typedef NS_ENUM(NSInteger, CallMode) {
 
 ### 通知业务后台开始通话
 
-可在客户端确认通话模式后立即通知业务后台开始通话，异步调用可降低通话接通时间。业务后台收到开始通话通知后，使用与客户端相同的 roomID 及关联的 userID 和 streamID [创建智能体实例](/aiagent-server/quick-start#创建智能体实例)，这样智能体就能与真实用户在同一个房间内进行相互推拉流实现音视频互动。请求中需带上通话模式：`video` 时开启多模态输入，`voice` 时按语音配置创建。
+可在客户端确认通话模式后立即通知业务后台开始通话，异步调用可降低通话接通时间。业务后台收到开始通话通知后，使用与客户端相同的 roomID 及关联的 userID 和 streamID [创建智能体实例](/aiagent-server/quick-start#创建智能体实例)，这样智能体就能与真实用户在同一个房间内进行相互推拉流实现音视频互动。请求中需带上通话模式以及本次通话实际的 `user_id`、`room_id`、`user_stream_id`：`video` 时开启多模态输入，`voice` 时按语音配置创建。
 
 <Warning title="注意">默认情况下一个账号下最多同时存在 10 个智能体实例，超过限制后创建智能体实例会失败，如需调整请联系 ZEGO 商务。</Warning>
 
 <Accordion title="通知业务后台的示例代码" defaultOpen="false">
 
-<Note title="说明">以下示例在通知业务后台开始通话时，并没有传递 roomID、userID、streamID 等参数，是因为本示例客户端与业务后台约定好了固定值。实际使用时，请根据业务需求传递对应的参数。此外必须传入通话模式，后台才能按 `video` / `voice` 创建对应配置的智能体实例。</Note>
+<Note title="说明">以下示例在通知业务后台开始通话时，会传递本次通话实际的 `user_id`、`room_id`、`user_stream_id` 和通话模式 `mode`，业务后台据此创建智能体实例。实际使用时请根据业务需求传递对应的参数。通话模式必须传入，后台才能按 `video` / `voice` 创建对应配置的智能体实例。</Note>
 
 ```oc
 // 通知业务后台开始通话
@@ -286,6 +299,10 @@ typedef NS_ENUM(NSInteger, CallMode) {
     NSMutableDictionary *params = [NSMutableDictionary dictionary];
     // 传入通话模式，后台据此决定是否需要开启多模态输入
     params[@"mode"] = (mode == CallModeVideo) ? @"video" : @"voice";
+    // 传入本次通话实际的用户、房间和流 ID，后台使用这些参数创建智能体实例
+    params[@"user_id"] = userID;
+    params[@"room_id"] = roomID;
+    params[@"user_stream_id"] = userStreamID;
     NSData *jsonData = [NSJSONSerialization dataWithJSONObject:params options:0 error:nil];
     request.HTTPBody = jsonData;
 
@@ -341,6 +358,60 @@ typedef NS_ENUM(NSInteger, CallMode) {
 
 </Accordion>
 
+<Accordion title="业务后台 /api/start 示例代码" defaultOpen="false">
+
+<Note title="说明">以下示例演示业务后台如何在 `/api/start` 中读取客户端传来的 `mode` 和实际参数：使用请求中的 `user_id`、`room_id`、`user_stream_id` 调用 `CreateAgentInstance`，仅当 `mode` 为 `video` 时添加 `InputModalityConfig`（开启图片输入与抽帧），`voice` 时不添加。`agent_user_id` / `agent_stream_id` 可按业务规则生成。响应中的 `AgentInstanceId` 需返回给客户端保存，用于后续结束通话时删除实例。</Note>
+
+```javascript Server(NodeJS)
+// POST /api/start
+// 客户端请求体示例：
+// { "mode": "video", "user_id": "user_1", "room_id": "room_1", "user_stream_id": "stream_user_1" }
+async startCall(req, res) {
+    const { mode, user_id, room_id, user_stream_id } = req.body;
+
+    // 按业务规则生成智能体侧的用户 ID 和流 ID
+    const agentUserId = `agent_${user_id}`;
+    const agentStreamId = `agent_stream_${user_id}`;
+
+    const body = {
+        AgentId: this.agentId,
+        UserId: user_id, // 使用请求中实际的用户 ID
+        RTC: {
+            RoomId: room_id, // 使用请求中实际的房间 ID
+            AgentUserId: agentUserId,
+            AgentStreamId: agentStreamId,
+            UserStreamId: user_stream_id // 使用请求中实际的用户流 ID
+        },
+        MessageHistory: {
+            SyncMode: 1,
+            Messages: [],
+            WindowSize: 10
+        }
+    };
+
+    // 仅视频模式开启多模态输入；语音模式不添加该配置
+    if (mode === 'video') {
+        body.InputModalityConfig = {
+            Modality: ["Text", "Image"],
+            SnapshotConfig: {
+                Enable: true,
+                Interval: 1000 // 抽帧间隔，单位 ms，取值范围 [500, 10000]
+            }
+        };
+    }
+
+    // sendRequest 方法封装了请求的 URL 和公共参数。详情参考：/aiagent-server/api-reference/accessing-server-apis
+    const result = await this.sendRequest('CreateAgentInstance', body);
+    res.json({
+        code: 0,
+        message: 'success',
+        data: { agent_instance_id: result.AgentInstanceId }
+    });
+}
+```
+
+</Accordion>
+
 ### 用户进入房间并推流
 
 真实用户登录房间后推流。通话模式已在“通话入口”确定，这里不再判断权限。
@@ -389,13 +460,17 @@ engineConfig.advancedConfig = @{
     [self loginRoom:^(int errorCode, NSDictionary *extendedData) {
         if (errorCode!=0) {
             NSString* errorMsg =[NSString stringWithFormat:@"进入语音房间失败:%d", errorCode];
-            completion(NO, errorMsg);
+            if (completion) {
+                completion(NO, errorMsg);
+            }
             return;
         }
 
         //进房后开始推流
         [self startPushlishStream];
-        completion(YES, nil);
+        if (completion) {
+            completion(YES, nil);
+        }
     }];
 }
 
@@ -586,7 +661,7 @@ engineConfig.advancedConfig = @{
 - **设备兼容性**：建议在 iOS 12.0 及以上系统版本中运行，并使用支持摄像头的真机调试
 - **网络环境**：确保网络连接稳定，视频通话建议使用信号良好的 Wi-Fi 或 4G/5G 网络
 - **音视频设备**：使用质量较好的麦克风、扬声器和摄像头
-- **权限申请**：在通话入口（登录房间、创建实例前）统一调用 `requestCameraPermissionWithCompletion:` 并等待回调，再决定视频或语音；摄像头被拒绝时先检查麦克风，麦克风已授权才降级语音并显式 `enableCamera:NO`，麦克风也被拒绝则提示用户并终止，不推流。降级语音时必须在 `/api/start` 中传入 `voice` 模式，后台才能按语音配置创建实例
+- **权限申请**：在通话入口（登录房间、创建实例前）统一调用 `requestCameraPermissionWithCompletion:` 并等待回调，再决定视频或语音；摄像头已授权时还要检查麦克风权限，麦克风已授权才走视频通话，麦克风被拒绝则提示并终止；摄像头被拒绝时先检查麦克风，麦克风已授权才降级语音并显式 `enableCamera:NO`，麦克风也被拒绝则提示用户并终止，不推流。降级语音时必须在 `/api/start` 中传入 `voice` 模式，后台才能按语音配置创建实例
 - **抽帧间隔**：根据业务对画面识别实时性的要求，合理设置 `SnapshotConfig.Interval`，避免不必要的视频处理开销
 </div>
 

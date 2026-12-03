@@ -176,11 +176,11 @@ Camera permission must be requested at the call entry point, that is, **before**
 
 Permission routing rules:
 
-- **Camera granted**: run a video call and publish audio and video.
+- **Camera granted**: run a video call and publish audio and video. A video call also requires the microphone, so check microphone permission before creating the instance; if the microphone is not granted, prompt the user and terminate.
 - **Camera denied**: check microphone permission first.
     - Microphone granted: fall back to a voice call and explicitly call `enableCamera:NO` to turn off the camera.
     - Microphone also denied: prompt the user to enable permissions in system settings and terminate the call — do not log into the room or publish any stream.
-- **Pass the call mode to your server**: when notifying your server to start the call, include the call mode (`video` / `voice`) in the `/api/start` request, so the server can create the AI agent instance accordingly (`video` enables multimodal input, `voice` uses the voice configuration).
+- **Pass the call mode to your server**: when notifying your server to start the call, include the call mode (`video` / `voice`) and the actual `user_id`, `room_id`, and `user_stream_id` of this call in the `/api/start` request. The server decides whether to enable multimodal input based on `mode` (`video` enables it, `voice` does not).
 
 ```oc
 // Call mode: video / voice
@@ -193,8 +193,15 @@ typedef NS_ENUM(NSInteger, CallMode) {
 - (void)startCall {
     [self requestCameraPermissionWithCompletion:^(BOOL cameraGranted) {
         if (cameraGranted) {
-            // Camera granted, run a video call directly
-            [self startCallWithMode:CallModeVideo];
+            // Camera granted: a video call also requires the microphone, so check microphone permission before creating the instance
+            [self requestMicrophonePermissionWithCompletion:^(BOOL micGranted) {
+                if (!micGranted) {
+                    // Camera granted but microphone denied: a video call cannot capture audio, prompt the user and terminate
+                    [self showPermissionAlertWithMessage:@"Video calls require Microphone permission. Enable Microphone in Settings > Privacy & Security > Microphone"];
+                    return;
+                }
+                [self startCallWithMode:CallModeVideo];
+            }];
             return;
         }
         // Camera denied, check microphone permission first
@@ -220,7 +227,13 @@ typedef NS_ENUM(NSInteger, CallMode) {
             // Failed to create the AI agent instance, terminate the call
             return;
         }
-        [self loginRoomAndPublish:nil];
+        // Pass a valid callback so both login success and failure are handled safely
+        [self loginRoomAndPublish:^(BOOL success, NSString *message) {
+            if (!success) {
+                // Failed to enter the room, prompt the user here
+                NSLog(@"login room failed: %@", message);
+            }
+        }];
     }];
 }
 
@@ -252,13 +265,13 @@ typedef NS_ENUM(NSInteger, CallMode) {
 
 ### Notify Your Server to Start Call
 
-You can notify your server to start the call immediately after the call mode is decided on the client side. Asynchronous calls can reduce the call connection time. After receiving the start call notification, your server uses the same roomID as the client, along with the associated userID and streamID, to [create an AI agent instance](/aiagent-server/quick-start#create-agent-instance). In this way, the AI agent can publish and play streams in the same room with the real user to achieve audio and video interaction. The request must include the call mode: `video` enables multimodal input, and `voice` uses the voice configuration.
+You can notify your server to start the call immediately after the call mode is decided on the client side. Asynchronous calls can reduce the call connection time. After receiving the start call notification, your server uses the same roomID as the client, along with the associated userID and streamID, to [create an AI agent instance](/aiagent-server/quick-start#create-agent-instance). In this way, the AI agent can publish and play streams in the same room with the real user to achieve audio and video interaction. The request must include the call mode and the actual `user_id`, `room_id`, and `user_stream_id` of this call: `video` enables multimodal input, and `voice` uses the voice configuration.
 
 <Warning title="Note">By default, a maximum of 10 AI agent instances can exist simultaneously under one account. If this limit is exceeded, creating an AI agent instance will fail. Contact ZEGOCLOUD sales if you need to adjust it.</Warning>
 
 <Accordion title="Sample code for notifying your server" defaultOpen="false">
 
-<Note title="Note">The following example does not pass parameters such as roomID, userID, and streamID when notifying your server to start the call, because the client and the server in this example have agreed on fixed values. In actual use, please pass the corresponding parameters according to your business requirements. In addition, the call mode must be included so that your server can create an AI agent instance with the `video` / `voice` configuration.</Note>
+<Note title="Note">The following example passes the actual `user_id`, `room_id`, `user_stream_id`, and call mode `mode` of this call when notifying your server to start the call, so the server can create the AI agent instance accordingly. In actual use, please pass the corresponding parameters according to your business requirements. The call mode must be included so that your server can create an AI agent instance with the `video` / `voice` configuration.</Note>
 
 ```oc
 // Notify your server to start call
@@ -286,6 +299,10 @@ You can notify your server to start the call immediately after the call mode is 
     NSMutableDictionary *params = [NSMutableDictionary dictionary];
     // Pass the call mode so the server can decide whether multimodal input is required
     params[@"mode"] = (mode == CallModeVideo) ? @"video" : @"voice";
+    // Pass the actual user, room, and stream IDs of this call so the server can create the AI agent instance with them
+    params[@"user_id"] = userID;
+    params[@"room_id"] = roomID;
+    params[@"user_stream_id"] = userStreamID;
     NSData *jsonData = [NSJSONSerialization dataWithJSONObject:params options:0 error:nil];
     request.HTTPBody = jsonData;
 
@@ -341,6 +358,60 @@ You can notify your server to start the call immediately after the call mode is 
 
 </Accordion>
 
+<Accordion title="Sample code for the server-side /api/start endpoint" defaultOpen="false">
+
+<Note title="Note">The following example shows how your server reads the `mode` and actual parameters sent by the client in `/api/start`: it calls `CreateAgentInstance` with the `user_id`, `room_id`, and `user_stream_id` from the request, and adds `InputModalityConfig` (enabling image input and frame snapshotting) only when `mode` is `video`; for `voice`, it adds nothing. `agent_user_id` / `agent_stream_id` can be generated according to your business rules. Return `AgentInstanceId` from the response to the client so it can delete the instance when the call ends.</Note>
+
+```javascript Server(NodeJS)
+// POST /api/start
+// Example client request body:
+// { "mode": "video", "user_id": "user_1", "room_id": "room_1", "user_stream_id": "stream_user_1" }
+async startCall(req, res) {
+    const { mode, user_id, room_id, user_stream_id } = req.body;
+
+    // Generate the agent-side user ID and stream ID according to your business rules
+    const agentUserId = `agent_${user_id}`;
+    const agentStreamId = `agent_stream_${user_id}`;
+
+    const body = {
+        AgentId: this.agentId,
+        UserId: user_id, // Use the actual user ID from the request
+        RTC: {
+            RoomId: room_id, // Use the actual room ID from the request
+            AgentUserId: agentUserId,
+            AgentStreamId: agentStreamId,
+            UserStreamId: user_stream_id // Use the actual user stream ID from the request
+        },
+        MessageHistory: {
+            SyncMode: 1,
+            Messages: [],
+            WindowSize: 10
+        }
+    };
+
+    // Enable multimodal input only in video mode; do not add this configuration in voice mode
+    if (mode === 'video') {
+        body.InputModalityConfig = {
+            Modality: ["Text", "Image"],
+            SnapshotConfig: {
+                Enable: true,
+                Interval: 1000 // Snapshot interval in ms, range [500, 10000]
+            }
+        };
+    }
+
+    // sendRequest wraps the request URL and common parameters. See: /aiagent-server/api-reference/accessing-server-apis
+    const result = await this.sendRequest('CreateAgentInstance', body);
+    res.json({
+        code: 0,
+        message: 'success',
+        data: { agent_instance_id: result.AgentInstanceId }
+    });
+}
+```
+
+</Accordion>
+
 ### User logs in a RTC room and starts publishing a stream
 
 After a real user logs into the room, they start publishing streams. The call mode has already been decided at the call entry point, so permissions are not checked again here.
@@ -389,13 +460,17 @@ engineConfig.advancedConfig = @{
     [self loginRoom:^(int errorCode, NSDictionary *extendedData) {
         if (errorCode!=0) {
             NSString* errorMsg =[NSString stringWithFormat:@"Failed to enter voice room:%d", errorCode];
-            completion(NO, errorMsg);
+            if (completion) {
+                completion(NO, errorMsg);
+            }
             return;
         }
 
         // Start publishing stream after entering room
         [self startPushlishStream];
-        completion(YES, nil);
+        if (completion) {
+            completion(YES, nil);
+        }
     }];
 }
 
@@ -586,7 +661,7 @@ For video calls, also handle the camera according to the mode decided at the cal
 - **Device Compatibility**: It is recommended to run on iOS 12.0 or later and debug on a real device that supports the camera
 - **Network Environment**: Ensure a stable network connection. For video calls, Wi-Fi or 4G/5G with good signal quality is recommended
 - **Audio and Video Devices**: Use high-quality microphones, speakers, and cameras
-- **Permission Request**: Request camera permission once at the call entry point (before logging into the room and creating the instance) with `requestCameraPermissionWithCompletion:` and wait for the callback to decide video or voice. If the camera is denied, check the microphone: only when the microphone is granted may you fall back to a voice call and explicitly call `enableCamera:NO`; if the microphone is also denied, prompt the user and terminate without publishing. When falling back to voice, you must pass `voice` in `/api/start` so the server creates the instance with the voice configuration
+- **Permission Request**: Request camera permission once at the call entry point (before logging into the room and creating the instance) with `requestCameraPermissionWithCompletion:` and wait for the callback to decide video or voice. If the camera is granted, also check the microphone: only when the microphone is granted may you start the video call; if the microphone is denied, prompt the user and terminate. If the camera is denied, check the microphone: only when the microphone is granted may you fall back to a voice call and explicitly call `enableCamera:NO`; if the microphone is also denied, prompt the user and terminate without publishing. When falling back to voice, you must pass `voice` in `/api/start` so the server creates the instance with the voice configuration
 - **Snapshot Interval**: Set `SnapshotConfig.Interval` reasonably based on the real-time requirements of your business for frame recognition, to avoid unnecessary video processing overhead
 </div>
 
