@@ -125,6 +125,31 @@ Video calls require both microphone and camera permissions.
 }
 ```
 </Step>
+<Step title="Request Camera Permission at Runtime">
+Video calls require camera permission. Before calling `enableCamera:YES` or publishing the video stream, check the authorization status: request access when it has not been determined yet, and when it has been denied, guide the user to enable it in Settings and do not enable the camera or publish the video stream (an audio-only call is still fine).
+
+```oc
+- (void)requestCameraPermission:(void(^)(BOOL granted))completion {
+    /// Need to add a description of camera usage in the project's Info.plist file (NSCameraUsageDescription)
+    AVAuthorizationStatus status = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeVideo];
+    if (status == AVAuthorizationStatusAuthorized) {
+        completion(YES);
+    } else if (status == AVAuthorizationStatusNotDetermined) {
+        // Not determined yet, request access from the user
+        [AVCaptureDevice requestAccessForMediaType:AVMediaTypeVideo completionHandler:^(BOOL granted) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                completion(granted);
+            });
+        }];
+    } else {
+        // Denied or restricted, ask the user to enable it in "Settings > Privacy & Security > Camera"
+        dispatch_async(dispatch_get_main_queue(), ^{
+            completion(NO);
+        });
+    }
+}
+```
+</Step>
 <Step title="Create and Initialize ZegoExpressEngine">
 
 ```oc {4}
@@ -141,7 +166,7 @@ Video calls require both microphone and camera permissions.
 </div>
 
 <Note title="Note">
-In the `HIGH_QUALITY_CHATROOM` scenario, the camera is disabled by default. Therefore, for video calls you need to call `enableCamera:YES` before publishing a stream. See the "User logs in a RTC room and starts publishing a stream" section for details.
+In the `HIGH_QUALITY_CHATROOM` scenario, the camera is disabled by default. Therefore, for video calls you need to obtain camera permission and call `enableCamera:YES` before publishing a stream. See the "User logs in a RTC room and starts publishing a stream" section for details.
 </Note>
 
 ### Notify Your Server to Start Call
@@ -250,7 +275,7 @@ Please ensure that the roomID, userID, and streamID are unique under one ZEGOCLO
 </Note>
 
 <Warning title="Warning">
-For video calls, you must call `enableCamera:YES` to enable the camera and `startPreview` to start local preview before publishing a stream. Otherwise the published stream will not contain video.
+For video calls, you must obtain camera permission first and then call `enableCamera:YES` to enable the camera, so that the published stream contains video. If the user denies the permission, do not enable the camera or publish the video stream; an audio-only call can still continue. `startPreview` is only used to display the local view and is **not** a prerequisite for publishing video.
 </Warning>
 
 ```oc title="Client request to login to room and publish a stream" {6-7,9,16-20,23}
@@ -287,12 +312,21 @@ engineConfig.advancedConfig = @{
     [self startPushlishStream];
 }];
 
-// Publish a stream (for video calls, enable the camera and start local preview first)
+// Publish a stream (for video calls, obtain camera permission and enable the camera first; start preview only if you need to display the local view)
 - (void)startPushlishStream {
+    // Check camera permission: if not authorized, publish audio only so the stream is never missing video
+    AVAuthorizationStatus status = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeVideo];
+    if (status != AVAuthorizationStatusAuthorized) {
+        // Ask the user to enable camera permission in Settings, and continue as an audio-only call here
+        [[ZegoExpressEngine sharedEngine] startPublishingStream:userStreamID];
+        [[ZegoExpressEngine sharedEngine] muteMicrophone:NO];
+        return;
+    }
     // Enable the camera
     [[ZegoExpressEngine sharedEngine] enableCamera:YES];
-    // Start local preview (if you need to display the local view)
-    [[ZegoExpressEngine sharedEngine] startPreview];
+    // Start local preview: pass a ZegoCanvas bound to the view that displays the local view. Preview is only for display, not a prerequisite for publishing video
+    ZegoCanvas *canvas = [ZegoCanvas canvasWithView:self.localView];
+    [[ZegoExpressEngine sharedEngine] startPreview:canvas];
     // Publish a stream with video
     [[ZegoExpressEngine sharedEngine] startPublishingStream:userStreamID];
     // Set microphone mute status, NO means unmuted, YES means muted
@@ -453,7 +487,7 @@ engineConfig.advancedConfig = @{
 ```
 
 <Note title="Note">
-For video calls, you also need to call `enableCamera:YES` to enable the camera before publishing a stream, and call `startPreview` to start local preview as required by your business.
+For video calls, you also need to obtain camera permission and call `enableCamera:YES` to enable the camera before publishing a stream. If you want to display the local view in your UI, call `startPreview:` with a `ZegoCanvas`. Preview only displays the local view and is unrelated to whether video is published.
 </Note>
 
 ## Additional Optimization Recommendations
@@ -462,7 +496,7 @@ For video calls, you also need to call `enableCamera:YES` to enable the camera b
 - **Device Compatibility**: It is recommended to run on iOS 12.0 or later and debug on a real device that supports the camera
 - **Network Environment**: Ensure a stable network connection. For video calls, Wi-Fi or 4G/5G with good signal quality is recommended
 - **Audio and Video Devices**: Use high-quality microphones, speakers, and cameras
-- **Permission Request**: Before using the camera and microphone for the first time, make sure the corresponding permissions are granted in system settings
+- **Permission Request**: Check the camera authorization status before calling `enableCamera:YES` or publishing a stream, and request it if it has not been determined. If the user denies it, ask them to enable it in system settings and fall back to an audio-only call; do not enable the camera or publish the video stream
 - **Snapshot Interval**: Set `SnapshotConfig.Interval` reasonably based on the real-time requirements of your business for frame recognition, to avoid unnecessary video processing overhead
 </div>
 

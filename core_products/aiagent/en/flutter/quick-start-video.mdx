@@ -143,6 +143,7 @@ end
 </Step>
 <Step title="Request microphone and camera permissions at runtime">
 ```dart
+import 'package:flutter/foundation.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 void main() async {
@@ -150,9 +151,25 @@ void main() async {
 
   // Camera permission must be granted before calling enableCamera(true)
   final statuses = await [Permission.microphone, Permission.camera].request();
+
+  final micGranted = statuses[Permission.microphone]?.isGranted ?? false;
+  final cameraGranted = statuses[Permission.camera]?.isGranted ?? false;
+
+  if (!micGranted || !cameraGranted) {
+    // Not all permissions are granted. The video call cannot start.
+    debugPrint('Microphone granted: $micGranted, camera granted: $cameraGranted, cannot start the video call');
+    // Where a UI context is available, you can also prompt the user, for example:
+    // ScaffoldMessenger.of(context).showSnackBar(
+    //   const SnackBar(content: Text('Please grant microphone and camera permissions before starting a video call')),
+    // );
+    return;
+  }
+
   runApp(const MyApp());
 }
 ```
+
+If either permission is denied, the video call cannot start: prompt the user and stop the subsequent flow to avoid entering the room or publishing streams without permission. Once both permissions are granted, enable the camera (`enableCamera(true)`) and publish streams.
 </Step>
 <Step title="Create and initialize ZegoExpressEngine">
 ```dart {2-3}
@@ -200,7 +217,7 @@ Future<Map<String, dynamic>> startCall() async {
 
 ### User logs in a RTC room and starts publishing a stream
 
-After a real user logs into the room, turn on the camera and start local preview first, then publish the stream that contains video.
+After a real user logs into the room, turn on the camera and publish the stream; if you need to display the local view, start the local preview afterwards.
 
 <Note title="Note">
 In this scenario, AI echo cancellation should be enabled for better effects.
@@ -276,10 +293,10 @@ if (0 != loginResult.errorCode && 1002001 != loginResult.errorCode) {
 await ZegoExpressEngine.instance.muteMicrophone(false);
 /// Turn on the camera
 await ZegoExpressEngine.instance.enableCamera(true);
-/// Start local preview (needed if you want to display the local view)
-await ZegoExpressEngine.instance.startPreview();
 /// Publish the stream that contains video
 await ZegoExpressEngine.instance.startPublishingStream(_userStreamId);
+/// Start local preview only if you want to display the local view (preview is not a prerequisite for publishing)
+await ZegoExpressEngine.instance.startPreview();
 ```
 
 <Note title="Note">
@@ -396,7 +413,7 @@ To achieve the best audio call experience, it is recommended to configure the ZE
 - Configure volume ducking to avoid sound conflicts
 - Enable adaptive playback volume to enhance user experience
 - Enable AI noise reduction and set appropriate noise suppression level
-- For video calls, turn on the camera and start local preview before publishing streams so that the first frame shows up as early as possible
+- For video calls, turn on the camera and publish streams; if you need to display the local view, start the local preview afterwards
 </div>
 
 ```dart
@@ -428,7 +445,7 @@ await ZegoExpressEngine.instance.setAECMode(ZegoAECMode.AIBalanced);
 /// Enable AI noise reduction with moderate noise suppression
 await ZegoExpressEngine.instance.setANSMode(ZegoANSMode.Medium);
 
-/// Video call: turn on the camera and start local preview before publishing streams
+/// Video call: turn on the camera and publish streams (see the flow above); if you need to display the local view, start the preview afterwards
 await ZegoExpressEngine.instance.enableCamera(true);
 await ZegoExpressEngine.instance.startPreview();
 ```

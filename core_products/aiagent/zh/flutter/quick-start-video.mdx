@@ -144,6 +144,7 @@ end
 </Step>
 <Step title="运行时申请麦克风和摄像头权限">
 ```dart
+import 'package:flutter/foundation.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 void main() async {
@@ -151,9 +152,25 @@ void main() async {
 
   // 摄像头权限申请需在调用 enableCamera(true) 之前完成
   final statuses = await [Permission.microphone, Permission.camera].request();
+
+  final micGranted = statuses[Permission.microphone]?.isGranted ?? false;
+  final cameraGranted = statuses[Permission.camera]?.isGranted ?? false;
+
+  if (!micGranted || !cameraGranted) {
+    // 权限未全部授予，无法开始视频通话。
+    debugPrint('麦克风权限：$micGranted，摄像头权限：$cameraGranted，无法开始视频通话');
+    // 在有 UI 上下文的场景中，也可以提示用户，例如：
+    // ScaffoldMessenger.of(context).showSnackBar(
+    //   const SnackBar(content: Text('请授予麦克风和摄像头权限后再开始视频通话')),
+    // );
+    return;
+  }
+
   runApp(const MyApp());
 }
 ```
+
+任一权限未授予时，无法开始视频通话；应提示用户并停止后续流程，避免在无权限的情况下进入房间或推流。权限全部授予后，再开启摄像头（`enableCamera(true)`）并推流。
 </Step>
 <Step title="创建并初始化 ZegoExpressEngine">
 ```dart {2-3}
@@ -201,7 +218,7 @@ Future<Map<String, dynamic>> startCall() async {
 
 ### 用户进入房间并推流
 
-真实用户登录房间后，先开启摄像头并启动本地预览，再推送包含视频的流。
+真实用户登录房间后，开启摄像头并推流；如需展示本地画面，再启动预览。
 
 <Note title="说明">
 在此场景下需要开启 AI 回声消除以获得更好的效果。
@@ -277,10 +294,10 @@ if (0 != loginResult.errorCode && 1002001 != loginResult.errorCode) {
 await ZegoExpressEngine.instance.muteMicrophone(false);
 /// 开启摄像头
 await ZegoExpressEngine.instance.enableCamera(true);
-/// 启动本地预览（如需展示本地画面）
-await ZegoExpressEngine.instance.startPreview();
 /// 推送包含视频的流
 await ZegoExpressEngine.instance.startPublishingStream(_userStreamId);
+/// 如需展示本地画面，再启动本地预览（预览不是推流的前置条件）
+await ZegoExpressEngine.instance.startPreview();
 ```
 
 <Note title="说明">
@@ -397,7 +414,7 @@ Future<bool> stop() async {
 - 配置音量闪避，避免声音冲突
 - 启用播放音量自适应，提升用户体验
 - 启用适度的噪声抑制模式
-- 视频通话时，在推流前开启摄像头并启动本地预览，保证首帧画面及时可见
+- 视频通话时，开启摄像头并推流；如需展示本地画面，再启动本地预览
 </div>
 
 ```dart
@@ -429,7 +446,7 @@ await ZegoExpressEngine.instance.setAECMode(ZegoAECMode.AIBalanced);
 /// 开启适度的噪声抑制模式
 await ZegoExpressEngine.instance.setANSMode(ZegoANSMode.Medium);
 
-/// 视频通话：推流前开启摄像头并启动本地预览
+/// 视频通话：开启摄像头并推流（推流流程见上文）；如需展示本地画面，再启动预览
 await ZegoExpressEngine.instance.enableCamera(true);
 await ZegoExpressEngine.instance.startPreview();
 ```

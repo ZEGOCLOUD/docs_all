@@ -114,21 +114,31 @@ Navigate to the "app/src/main" directory, open the "AndroidManifest.xml" file, a
 <uses-permission android:name="android.permission.CAMERA" />
 ```
 </Step>
-<Step title="Request Recording and Camera Permissions at Runtime">
+<Step title="Request Recording and Camera Permissions Together at Runtime">
+Request both the recording and camera permissions at once, and read the result of each permission in the callback. Log in to the room and start camera stream publishing only after both permissions are granted; if either permission is denied, prompt the user and stop the subsequent video call flow.
+
 ```java
-private final ActivityResultLauncher<String> requestPermissionLauncher = registerForActivityResult(
-    new ActivityResultContracts.RequestPermission(), new ActivityResultCallback<Boolean>() {
+private final ActivityResultLauncher<String[]> requestPermissionLauncher = registerForActivityResult(
+    new ActivityResultContracts.RequestMultiplePermissions(), new ActivityResultCallback<Map<String, Boolean>>() {
         @Override
-        public void onActivityResult(Boolean isGranted) {
-            if (isGranted) {
-                // Permission granted
+        public void onActivityResult(Map<String, Boolean> result) {
+            boolean audioGranted = Boolean.TRUE.equals(result.get(Manifest.permission.RECORD_AUDIO));
+            boolean cameraGranted = Boolean.TRUE.equals(result.get(Manifest.permission.CAMERA));
+            if (audioGranted && cameraGranted) {
+                // Both permissions are granted; log in to the room and start camera stream publishing
+                loginRoomAndStartPublishing();
+            } else {
+                // Either permission is denied; prompt the user and stop the subsequent video call flow
+                Toast.makeText(getApplicationContext(),
+                    "Recording and camera permissions are required for a video call", Toast.LENGTH_LONG).show();
             }
         }
     });
-// Initiate recording permission request
-requestPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO);
-// Initiate camera permission request. A video call can enable the camera only after the camera permission is granted.
-requestPermissionLauncher.launch(Manifest.permission.CAMERA);
+// Request recording and camera permissions at once
+requestPermissionLauncher.launch(new String[]{
+    Manifest.permission.RECORD_AUDIO,
+    Manifest.permission.CAMERA
+});
 ```
 </Step>
 <Step title="Create and Initialize ZegoExpressEngine">
@@ -178,7 +188,7 @@ private void start() {
 
 ### User logs in a RTC room and starts publishing a stream
 
-After a real user logs into the room, enable the camera and start publishing a stream.
+After confirming that both the recording and camera permissions are granted, the real user logs into the room, enables the camera, and starts publishing a stream.
 
 <Note title="Note">
 In this scenario, AI echo cancellation should be enabled for better effects.

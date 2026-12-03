@@ -125,6 +125,31 @@ sequenceDiagram
 }
 ```
 </Step>
+<Step title="运行时申请摄像头权限">
+视频通话需要摄像头权限。请在调用 `enableCamera:YES` 开启摄像头或推送视频流之前检查授权状态：未决定时向系统发起请求，已被拒绝时引导用户前往设置开启，并且不要继续开启摄像头或推送视频流（可以继续纯音频通话）。
+
+```oc
+- (void)requestCameraPermission:(void(^)(BOOL granted))completion {
+    /// 需要在项目的 Info.plist 文件中添加摄像头权限的使用说明（NSCameraUsageDescription）
+    AVAuthorizationStatus status = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeVideo];
+    if (status == AVAuthorizationStatusAuthorized) {
+        completion(YES);
+    } else if (status == AVAuthorizationStatusNotDetermined) {
+        // 尚未决定，向用户发起授权请求
+        [AVCaptureDevice requestAccessForMediaType:AVMediaTypeVideo completionHandler:^(BOOL granted) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                completion(granted);
+            });
+        }];
+    } else {
+        // 已拒绝或被限制，提示用户前往“设置 > 隐私与安全性 > 相机”中开启
+        dispatch_async(dispatch_get_main_queue(), ^{
+            completion(NO);
+        });
+    }
+}
+```
+</Step>
 <Step title="创建并初始化 ZegoExpressEngine">
 
 ```oc {4}
@@ -141,7 +166,7 @@ sequenceDiagram
 </div>
 
 <Note title="说明">
-`HIGH_QUALITY_CHATROOM` 场景下摄像头默认处于关闭状态，因此视频通话需要在推流前主动调用 `enableCamera:YES` 开启摄像头，详见“用户进入房间并推流”章节。
+`HIGH_QUALITY_CHATROOM` 场景下摄像头默认处于关闭状态，因此视频通话需要在获得摄像头权限后、推流前主动调用 `enableCamera:YES` 开启摄像头，详见“用户进入房间并推流”章节。
 </Note>
 
 ### 通知业务后台开始通话
@@ -250,7 +275,7 @@ sequenceDiagram
 </Note>
 
 <Warning title="注意">
-视频通话需要在推流前调用 `enableCamera:YES` 开启摄像头并调用 `startPreview` 启动本地预览，否则推送的流中不包含视频画面。
+视频通话需要先获得摄像头权限，再调用 `enableCamera:YES` 开启摄像头，推送的流中才会包含视频画面；若用户拒绝授权，请不要继续开启摄像头或推送视频流，可仅推送音频。`startPreview` 只用于在本地界面上展示画面，**不是**推视频的前置条件。
 </Warning>
 
 ```oc 客户端登录房间并推流 {6-7,9,16-20,23}
@@ -287,12 +312,21 @@ engineConfig.advancedConfig = @{
     [self startPushlishStream];
 }];
 
-// 推流（视频通话需先开启摄像头并启动本地预览）
+// 推流（视频通话需先获得摄像头权限并开启摄像头；如需展示本地画面再启动预览）
 - (void)startPushlishStream {
+    // 检查摄像头权限：未授权时仅推送音频，避免推送的流中缺少视频画面
+    AVAuthorizationStatus status = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeVideo];
+    if (status != AVAuthorizationStatusAuthorized) {
+        // 提示用户前往设置开启摄像头权限，这里先按纯音频通话继续
+        [[ZegoExpressEngine sharedEngine] startPublishingStream:userStreamID];
+        [[ZegoExpressEngine sharedEngine] muteMicrophone:NO];
+        return;
+    }
     // 开启摄像头
     [[ZegoExpressEngine sharedEngine] enableCamera:YES];
-    // 启动本地预览（如需展示本地画面）
-    [[ZegoExpressEngine sharedEngine] startPreview];
+    // 启动本地预览：传入 ZegoCanvas 绑定用于展示本地画面的视图，预览仅用于展示，不是推视频的前置条件
+    ZegoCanvas *canvas = [ZegoCanvas canvasWithView:self.localView];
+    [[ZegoExpressEngine sharedEngine] startPreview:canvas];
     // 推送包含视频的流
     [[ZegoExpressEngine sharedEngine] startPublishingStream:userStreamID];
     // 设置麦克风静音状态，NO 表示不静音，YES 表示静音
@@ -453,7 +487,7 @@ engineConfig.advancedConfig = @{
 ```
 
 <Note title="说明">
-视频通话场景下，还需要在推流前调用 `enableCamera:YES` 开启摄像头，并根据业务需要调用 `startPreview` 启动本地预览。
+视频通话场景下，还需要在获得摄像头权限后、推流前调用 `enableCamera:YES` 开启摄像头；如需在界面上展示本地画面，再使用 `startPreview:` 并传入 `ZegoCanvas` 启动本地预览。预览只负责展示本地画面，与是否推送视频无关。
 </Note>
 
 ## 其他优化建议
@@ -462,7 +496,7 @@ engineConfig.advancedConfig = @{
 - **设备兼容性**：建议在 iOS 12.0 及以上系统版本中运行，并使用支持摄像头的真机调试
 - **网络环境**：确保网络连接稳定，视频通话建议使用信号良好的 Wi-Fi 或 4G/5G 网络
 - **音视频设备**：使用质量较好的麦克风、扬声器和摄像头
-- **权限申请**：首次使用摄像头和麦克风前，请确保已在系统设置中授予对应权限
+- **权限申请**：调用 `enableCamera:YES` 或推流前检查摄像头授权状态，未决定时主动请求；用户拒绝时提示其前往系统设置开启，并退化为纯音频通话，不要继续开启摄像头或推送视频流
 - **抽帧间隔**：根据业务对画面识别实时性的要求，合理设置 `SnapshotConfig.Interval`，避免不必要的视频处理开销
 </div>
 

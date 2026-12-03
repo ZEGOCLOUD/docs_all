@@ -114,21 +114,31 @@ sequenceDiagram
 <uses-permission android:name="android.permission.CAMERA" />
 ```
 </Step>
-<Step title="运行时申请录音与摄像头权限">
+<Step title="运行时一次性申请录音与摄像头权限">
+请一次性申请录音与摄像头两个权限，并在回调中分别读取两个权限的授予结果。只有两个权限都已授予后，才能继续登录房间并开启摄像头推流；任一权限被拒绝，请提示用户并终止后续视频通话流程。
+
 ```java
-private final ActivityResultLauncher<String> requestPermissionLauncher = registerForActivityResult(
-    new ActivityResultContracts.RequestPermission(), new ActivityResultCallback<Boolean>() {
+private final ActivityResultLauncher<String[]> requestPermissionLauncher = registerForActivityResult(
+    new ActivityResultContracts.RequestMultiplePermissions(), new ActivityResultCallback<Map<String, Boolean>>() {
         @Override
-        public void onActivityResult(Boolean isGranted) {
-            if (isGranted) {
-                // 同意权限
+        public void onActivityResult(Map<String, Boolean> result) {
+            boolean audioGranted = Boolean.TRUE.equals(result.get(Manifest.permission.RECORD_AUDIO));
+            boolean cameraGranted = Boolean.TRUE.equals(result.get(Manifest.permission.CAMERA));
+            if (audioGranted && cameraGranted) {
+                // 两个权限都已授予，再登录房间并开启摄像头推流
+                loginRoomAndStartPublishing();
+            } else {
+                // 任一权限被拒绝，提示用户并停止后续视频通话流程
+                Toast.makeText(getApplicationContext(),
+                    "需要录音与摄像头权限才能进行视频通话", Toast.LENGTH_LONG).show();
             }
         }
     });
-// 发起录音权限请求
-requestPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO);
-// 发起摄像头权限请求，视频通话必须获取摄像头权限后才能开启摄像头
-requestPermissionLauncher.launch(Manifest.permission.CAMERA);
+// 一次性申请录音与摄像头权限
+requestPermissionLauncher.launch(new String[]{
+    Manifest.permission.RECORD_AUDIO,
+    Manifest.permission.CAMERA
+});
 ```
 </Step>
 <Step title="创建并初始化 ZegoExpressEngine">
@@ -178,7 +188,7 @@ private void start() {
 
 ### 用户进入房间并推流
 
-真实用户登录房间后开启摄像头并推流。
+确认录音与摄像头权限均已授予后，真实用户登录房间并开启摄像头推流。
 
 <Note title="说明">
 在此场景下需要开启 AI 回声消除以获得更好的效果。
