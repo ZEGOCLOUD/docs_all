@@ -1,49 +1,119 @@
-# 实现图像处理
+# 实现图像处理 - 结合实时音视频 Express SDK
 
 - - -
 
-本节介绍如何使用 ZegoEffects SDK 创建对象、初始化环境，并处理输入图像。
+本文介绍如何集成 ZegoEffects SDK，并通过同一进程中的 ZEGO Express SDK 原生插件处理图像。
 
 ## 前提条件
 
-- 已 [集成 SDK](./import-the-sdk.mdx)。
+- Windows x64 或 macOS（Apple Silicon、Intel），应用进程架构与 SDK 原生模块一致。
+- 交付 Demo 的配置使用 Electron 44.9.3 和 ZEGO Express Electron SDK 3.25.0-51516.1302。
 - 已获取 AI 美颜授权，详情见 [在线鉴权](./online-authentication.mdx)。
 
-## 使用步骤
+## 集成 SDK
+
+### 新建项目（可选）
+
+<Accordion title="如果已创建项目，可略过此步。" defaultOpen="false">
+
+在开发目录初始化 npm 项目，安装与目标环境匹配的 Electron 和 ZEGO Express Electron SDK。将应用入口设置为项目的 Electron 主进程脚本。
+
+</Accordion>
+
+### 导入 SDK
+
+<Steps>
+<Step title="获取 SDK">
+
+从 [下载 SDK 和 Demo](../downloads.mdx) 获取 Electron V3 交付包。
+
+</Step>
+<Step title="解压 SDK">
+
+从总包中提取 `zego-effects-sdk-版本.tgz`。Windows 和 macOS 使用同一个 npm 包。
+
+</Step>
+<Step title="添加 SDK 引用">
+
+在项目根目录安装本地包，并在持有 Express 引擎的进程加载。
+
+```bash
+npm install ./path/to/zego-effects-sdk-版本.tgz
+```
+
+```js
+const { ZegoEffects } = require('zego-effects-sdk');
+console.log(ZegoEffects.getVersion());
+```
+
+</Step>
+</Steps>
+
+### 设置权限
+
+应用使用摄像头、麦克风时，根据目标系统配置对应权限。SDK 和 Express 插件句柄在同一进程内使用。UI 可通过 IPC 更新参数或接收状态。
+
+### 配置打包
+
+使用 asar 打包时，将 `node_modules/zego-effects-sdk/prebuilds/**/*` 加入 `asarUnpack`，并保留包内 `runtime-manifest.json`。验证实际打包后应用的 SDK 版本和插件回调。
+
+## 导入资源和模型
+
+为实现美颜、美型、美妆、背景分割和人脸检测等功能，ZegoEffects SDK 在处理过程中加载对应的模型和资源。
+
+### 实现流程
+
+<Steps>
+<Step title="获取资源和模型">
+
+从 [下载 SDK 和 Demo](../downloads.mdx) 获取 SDK。默认模型、效果资源和着色器已经封装在 npm 包中相应平台的 SDK 原生库中。
+
+<Note title="说明">
+默认模型与资源随 SDK 提供，初始化时由 SDK 加载。
+</Note>
+
+</Step>
+<Step title="指定路径">
+
+使用自定义滤镜、美妆或替换背景时，准备完整素材并指定路径。把素材置于 asar 外的真实目录。调用 `setExtendedOptions` 时传入文件的绝对路径和完整的资源选项。
+
+</Step>
+<Step title="加载资源和模型">
+
+默认资源随 SDK 初始化。自定义素材按 [滤镜](../guides/filters.mdx)、[美妆](../guides/makeups.mdx) 和 [背景分割](../guides/background-segmentation.mdx) 中的步骤加载。
+
+</Step>
+</Steps>
+
+### 支持的模型和资源
+
+| 模型或资源 | 用途 | 加载方式 |
+| --- | --- | --- |
+| 美颜美型通用资源 | 磨皮、美白、红润、牙齿美白等 | SDK 内置 |
+| 人脸检测及关键点模型 | 人脸检测、美型和美妆定位 | SDK 内置 |
+| 人像分割模型 | 人物与背景分离 | SDK 内置 |
+| 肤色预设 | 肤色调整 | SDK 内置，按预设标识选择 |
+| 滤镜、美妆及背景素材 | 自定义效果 | 应用按功能传入素材路径 |
+
+## 运行示例源码
+
+准备 Node.js 22.12 或以上版本。在自己的 Electron 工程中按本页步骤安装 SDK，并将下方的 [实现步骤](#实现步骤) 中的示例接入持有 Express 引擎的进程。准备 Express RTC 项目配置和美颜授权，然后运行应用并开启摄像头预览。开启磨皮并比较效果，在打包后的应用中确认原生插件可以加载、处理首帧并正常退出。
+
+如需直接体验预览和美颜效果，请参见 [下载 SDK 和 Demo](../downloads.mdx#获取体验-demo)。
+
+## 实现步骤
 
 ### 1. 创建 Effects 对象
 
-<Steps>
-<Step title="创建 Effects 对象">
-
-使用 `ZegoEffects.create` 并等待鉴权完成。持有 RTC 引擎和美颜实例的进程负责注册原生插件。
-
-</Step>
-<Step title="初始化处理环境">
-
-按摄像头或其他来源的实际尺寸调用 `initEnv`。
-
-</Step>
-</Steps>
+调用 `ZegoEffects.create`，等待鉴权成功后再使用实例。详情见 [在线鉴权](./online-authentication.mdx)。
 
 ### 2. 初始化 Effects 对象
 
-<Steps>
-<Step title="初始化 Effects 对象">
-
-初始化的宽高使用实际输入尺寸。持续处理视频时只创建和初始化一次。
-
-</Step>
-<Step title="开启 AI 功能">
-
-环境就绪后开启所需效果并设置强度，例如磨皮。更多参数见 [美颜](../guides/face-beautification.mdx)。
-
-</Step>
-</Steps>
+使用实际输入宽高调用 `initEnv`，并在环境就绪后开启所需效果。更多参数见 [美颜](../guides/face-beautification.mdx)。
 
 ### 3. 处理图像
 
-在 Express 引擎上启用自定义视频处理，注册 `getEffectsPlugin()` 返回的插件，再启动预览或推流。
+在与美颜实例相同的进程中启用 Express 自定义视频处理，注册 `getEffectsPlugin()` 返回的插件，再启动预览或推流。
 
 ```js
 const { ZegoEffects } = require('zego-effects-sdk');
@@ -76,13 +146,16 @@ async function attachEffects(rtc, auth, width, height) {
 }
 ```
 
+### 4. 释放资源
+
+停止预览、推流和对应的视频输入，等待已提交的处理结束。注销所属通道的插件后，依次等待 `unInitEnv` 和 `destroy` 完成。
+
 ## RTC 接入实践
 
 在与 Express 引擎相同的进程注册 `getEffectsPlugin()`，并在开始预览或推流前启用自定义视频处理。尺寸变化时暂停美颜处理并按新的实际输入尺寸重新初始化。
 
 外部图片或播放器使用 `createImageSource` 或 `createMediaPlayerSource` 准备原生采集源，使用 `getProcessedCapturePlugin` 配合 Express 的自定义采集。停止时先注销采集插件，再调用 `detachCaptureSource` 并销毁采集源与效果实例。关闭应用前等待资源释放。
 
+## 相关文档
 
-### 4. 释放资源
-
-停止输入并等待已提交的处理任务结束后，再释放处理环境及 SDK 实例。使用 Electron RTC 插件时，先在所属通道注销插件。
+[美颜](../guides/face-beautification.mdx)
