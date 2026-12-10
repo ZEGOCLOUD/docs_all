@@ -1,0 +1,409 @@
+---
+date: "2026-12-03"
+---
+
+# 快速发起视频通话
+
+本文档用于说明如何快速集成客户端 SDK（ZEGO Express SDK）并在微信小程序中实现与智能体进行视频互动。与[快速发起语音通话](./quick-start.mdx)相比，视频通话主要有两点差异：
+
+- 业务后台创建智能体实例时，需要通过 `InputModalityConfig` 开启多模态输入，智能体才能结合用户视频画面进行回复。
+- 客户端除了推送用户音频流，还需要采集并推送用户视频流。
+
+## 前提条件
+
+- 已在 [ZEGO 控制台](https://console.zego.im/) 创建项目，并申请有效的 AppID 和 ServerSecret，详情请参考 [控制台 - 项目信息](/console/project-info)。
+- 已参考 [配置微信小程序后台](/real-time-video-miniprogram/quick-start/we-chat/implementing-video-call#configure-wechat-mini-program-backend) 在微信公众平台配置好相关信息和功能。
+- 已按 [业务后台快速开始指引](/aiagent-server/quick-start) 集成了 AI Agent 相关视频通话的服务端 API。
+- 已确认注册智能体时配置的 LLM 支持图片输入（例如 `qwen3.8-flash`），否则智能体无法识别视频画面。
+
+## 示例代码
+
+以下是接入实时互动 AI Agent API 的业务后台示例代码，您可以参考示例代码来实现自己的业务逻辑。
+
+<CardGroup cols={2}>
+<Card title="业务后台示例代码"  href="https://github.com/ZEGOCLOUD/ai_agent_quick_start_server" target="_blank">
+包含最基本的获取 ZEGO Token、注册智能体、创建智能体实例、删除智能体实例等能力。
+</Card>
+</CardGroup>
+
+以下是客户端示例代码，您可以参考示例代码来实现自己的业务逻辑。
+
+<CardGroup cols={2}>
+<Card title="小程序客户端示例代码" href="https://github.com/ZEGOCLOUD/ai_agent_quick_start/tree/master/miniprogram" target="_blank">
+包含最基本的登录、推流、拉流、退出房间等能力。
+</Card>
+</CardGroup>
+
+以下视频演示了如何跑通服务端和客户端（小程序）示例代码并跟智能体进行视频互动。
+
+<Video src="https://doc-media.zego.im/docuo/557a014d7c.mp4" />
+
+## 整体业务流程
+
+1. 服务端，参考[业务后台快速开始](/aiagent-server/quick-start)文档跑通业务后台示例代码，部署好业务后台
+    - 接入实时互动 AI Agent API 管理智能体。
+    - 创建智能体实例时通过 `InputModalityConfig` 开启多模态输入及抽帧配置。
+2. 客户端，跑通示例代码
+    - 通过业务后台创建和管理智能体。
+    - 集成 [ZEGO Express SDK](/real-time-voice-miniprogram/quick-start/we-chat/integrating-sdk) 完成实时通信。
+
+完成以上两个步骤后即可实现将智能体加入房间，并与真实用户进行实时音视频互动。
+
+```mermaid
+sequenceDiagram
+    participant 客户端
+    participant 业务后台
+    participant AI Agent 后台
+
+    业务后台->>业务后台: 注册智能体
+    业务后台->>AI Agent 后台: 注册智能体
+    AI Agent 后台-->>业务后台: 智能体信息
+
+    客户端->>业务后台: 通知业务后台开始通话
+    业务后台->>AI Agent 后台: 创建智能体实例（开启 InputModalityConfig 多模态输入）
+    AI Agent 后台->>AI Agent 后台: 智能体登录房间并推流、拉用户流
+    AI Agent 后台->>AI Agent 后台: 按 Interval 对用户视频流抽帧
+    AI Agent 后台-->>业务后台:响应
+    业务后台-->>客户端:响应
+
+    客户端->业务后台: 请求 Token
+    业务后台-->>客户端: Token
+
+    客户端->>客户端: 初始化 ZEGO Express SDK 后登录房间并推音视频流
+
+    客户端->>客户端: 用户拉智能体流
+
+    客户端->>业务后台: 通知业务后台停止通话
+    业务后台->>AI Agent 后台: 删除智能体实例
+    AI Agent 后台-->>业务后台:响应
+    业务后台-->>客户端:响应
+
+    客户端->>客户端: 用户停止推流并退出房间
+```
+
+## 核心能力实现
+
+### 集成 ZEGO Express SDK
+
+请参考 [集成 SDK](/real-time-voice-miniprogram/quick-start/we-chat/integrating-sdk) 集成 SDK 后按以下步骤初始化 ZegoExpressEngine。
+
+<Warning title="注意">
+必须使用针对 AI Agent 优化的 ZEGO Express SDK 版本，否则无法正常显示字幕。
+</Warning>
+
+1 实例化 ZegoExpressEngine
+
+2 检查系统要求（组件支持、麦克风权限和摄像头权限）
+
+```javascript {7,16}
+import { ZegoExpressEngine } from "zego-express-engine-miniprogram";
+
+const appID = 1234567 // 从即构控制台获取
+const server = 'xxx' // 从即构控制台获取的 Server 地址
+
+// 实例化 ZegoExpressEngine 传入 appId 和 server 等配置
+const zg = new ZegoExpressEngine(appID, server);
+// 初始化小程序组件实例
+zg.initContext({
+  wxContext: context,
+  pushAtr: "pusher", // pushAtr 配置的变量名，必须与传给 <zego-pusher> 组件 pusher 属性的变量名完全一致。
+  playAtr: "playerList" // playAtr 配置的变量名，必须与传给 <zego-player> 组件 playerList 属性的变量名完全一致。
+})
+
+// 检查系统要求
+const checkSystemRequirements = async () => {
+  const res = await zg.checkSystemRequirements();
+  if (res.code === 10002) {
+    // 未开启麦克风权限
+  }
+  if (res.code === 10001) {
+    // 当前微信版本过低，无法使用相关组件
+  }
+}
+checkSystemRequirements()
+```
+
+### 创建对应业务场景的 WXML
+
+1. 复制组件代码到项目工程中
+
+将示例代码 [components](https://gitee.com/zegodev/zego-express-wxmini-sample/tree/master/components) 文件夹下的 zego-player 和 zego-pusher 两个文件夹，复制到您的业务代码 components 文件夹中。
+
+2. 在项目 JSON 文件中引入组件
+
+根据您的项目结构，在对应的 JSON 文件中引入 `<zego-pusher>` 和 `<zego-player>` 组件。
+
+```json
+// 在 JSON 文件中引入组件
+{
+  "usingComponents": {
+    "zego-pusher": "../../components/zego-pusher/zego-pusher",
+    "zego-player": "../../components/zego-player/zego-player"
+  }
+}
+```
+
+### 在 WXML 文件中使用推拉流组件
+
+在 WXML 文件中使用推拉流组件 `<zego-pusher>` 和 `<zego-player>` 。视频通话场景下，`<zego-pusher>` 组件用于展示本地摄像头画面（本地预览），`<zego-player>` 组件用于播放智能体回传的音频。
+
+```xml
+<!-- 在 WXML 文件中使用组件 -->
+<!-- 传给 <zego-pusher> 组件 pusher 属性的变量名，必须与 initContext 配置中 pushAtr 的参数值完全一致。 -->
+<zego-pusher id="zegoPusher" pusher="{{pusher}}" />
+<!-- 传给 <zego-player> 组件 playerList 属性的变量名，必须与 initContext 配置中 playAtr 的参数值完全一致。zegoPlayerList 见“拉智能体流”章节。 -->
+<zego-player wx:for="{{zegoPlayerList}}" wx:key="id" id="{{item.componentID}}" playerId="{{item.playerId}}" playerList="{{playerList}}" />
+```
+
+### 通知业务后台开始通话
+
+可在客户端真实用户进入房间后立即通知业务后台开始通话，异步调用可降低通话接通时间。业务后台收到开始通话通知后，使用与客户端相同的 roomID 及关联的 userID 和 streamID [创建智能体实例](/aiagent-server/quick-start#创建智能体实例)，这样智能体就能与真实用户在同一个房间内进行相互推拉流实现音视频互动。
+
+<Warning title="注意">默认情况下一个账号下最多同时存在 10 个智能体实例，超过限制后创建智能体实例会失败，如需调整请联系 ZEGO 商务。</Warning>
+
+<Accordion title="通知业务后台的示例代码" defaultOpen="false">
+
+<Note title="说明">以下示例在通知业务后台开始通话时，并没有传递 roomID、userID、streamID 等参数，是因为本示例客户端与业务后台约定好了固定值。实际使用时，请根据业务需求传递对应的参数。</Note>
+
+```javascript
+// 通知业务后台开始通话
+async function startCall() {
+  try {
+    // 后台在 /api/start-video 接口中实际调用 createAgentInstance 接口
+    // !mark
+    const response = await fetch(`${YOUR_SERVER_URL}/api/start-video`, { // YOUR_SERVER_URL 为您的业务后台地址
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      }
+    });
+
+    const data = await response.json();
+    console.log('开始通话结果:', data);
+    return data;
+  } catch (error) {
+    console.error('开始通话失败:', error);
+    throw error;
+  }
+}
+```
+</Accordion>
+
+### 用户进入房间并推流
+
+真实用户登录房间后推送音视频流。视频通话场景下，需要在小程序端推流时开启摄像头（`enableCamera: true`），此时 `<zego-pusher>` 组件会展示本地摄像头画面。
+
+登录用的 token 需要从您的业务后台获取，请参考 [使用 Token 鉴权](/real-time-video-miniprogram/communication/using-token-authentication)。
+
+<Note title="说明">
+请确保 roomID、userID、streamID 在一个 ZEGO APPID 下是唯一的。
+- roomID: 由用户自己定义生成规则,会用来登录 Express SDK 的房间。仅支持数字，英文字符 和 '~', '!', '@', '#', '$', '%', '^', '&', '*', '(', ')', '_', '+', '=', '-', '`', ';', '’', ',', '.', '\<', '\>', ''。如果需要与 Web SDK 互通，请不要使用 '%'。
+- userID: 长度不超过32字节。仅支持数字，英文字符 和 '~', '!', '@', '#', '$', '%', '^', '&', '*', '(', ')', '_', '+', '=', '-', '`', ';', '’', ',', '.', '\<', '\>', '\'。如果需要与 Web SDK 互通，请不要使用 '%'。
+- streamID: 长度不超过256字节。仅支持数字，英文字符 和 '-', '_'。
+</Note>
+
+<Warning title="注意">
+视频通话会启动摄像头采集与视频推流，产生额外的视频流量与抽帧处理费用。若不进行视频通话，请在推流时将 `enableCamera` 设置为 `false`，避免产生额外费用。
+</Warning>
+
+<Note title="说明">
+如需在小程序端查看自己的画面，可使用 `<zego-pusher>` 组件提供的本地预览能力；本地预览不是必须的。推流时开启摄像头（`enableCamera: true`）后，即使不开启本地预览，AI 也能收到摄像头画面。
+</Note>
+
+以下代码需写在同一个 `Page` 中，`enterRoom`、`stopCall`、事件回调等都作为页面方法定义，保证 `this` 指向页面实例，`this.selectComponent('#zegoPusher')` 才能正确获取到组件实例。
+
+```javascript 客户端登录房间并推流 {24,26}
+const userId = "" // 登录 ZEGO Express SDK房间用户ID
+const roomId = "" // RTC 房间 ID
+const userStreamId = "" // 用户推流 ID
+
+Page({
+  data: {
+    zegoPlayerList: []
+  },
+  onLoad() {
+    // 注册远端流更新事件回调（见“拉智能体流”章节）
+    this.setupEvent();
+  },
+  async enterRoom() {
+    try {
+      // 生成 RTC Token
+      const token = await Api.getToken();
+      // 登录房间
+      await zg.loginRoom(roomId, token, {
+        userID: userId,
+        userName: "",
+      });
+
+      // 通过页面实例获取推流组件实例
+      const zegoPusher = this.selectComponent("#zegoPusher");
+      // 推送本地音视频流（开启摄像头）
+      await zegoPusher.startPush(zg, userStreamId, {}, {enableCamera: true, mode: 'RTC'});
+    } catch (error) {
+      console.error("进入房间失败:", error);
+      throw error;
+    }
+  },
+  // setupEvent、stopCall 等其余页面方法见后续章节
+});
+```
+
+#### 微信小程序摄像头权限
+
+视频通话需要先获得用户的摄像头与麦克风授权，请按以下方式处理：
+
+1. 首次推流时，微信会弹出授权弹窗，请引导用户点击“允许”。
+2. 若用户此前拒绝过授权，`startPush` 将无法采集画面。此时需提示用户并调用 `wx.openSetting` 引导用户在设置页重新开启摄像头、麦克风权限。
+
+```javascript
+// 引导用户开启摄像头、麦克风权限
+async function ensureCameraPermission() {
+  const setting = await wx.getSetting();
+  if (!setting.authSetting['scope.camera'] || !setting.authSetting['scope.record']) {
+    const res = await wx.openSetting();
+    if (!res.authSetting['scope.camera'] || !res.authSetting['scope.record']) {
+      wx.showToast({ title: '未获得摄像头或麦克风权限', icon: 'none' });
+      return false;
+    }
+  }
+  return true;
+}
+```
+
+<Note title="说明">
+- 仅支持在真机上调试摄像头，开发者工具模拟器无法完整模拟摄像头采集效果。
+- 请勿在 `app.json` 中遗漏摄像头、麦克风相关声明，并确保已在微信公众平台的用户隐私保护指引中声明摄像头、麦克风的使用用途。
+</Note>
+
+### 拉智能体流
+
+默认只有一个真实用户及智能体在同一个房间内，所以拉流时默认新增的就是智能体流。
+
+```javascript 客户端拉智能体的流 {19,22}
+// setupEvent 为 Page 页面方法，在 onLoad 中通过 this.setupEvent() 调用
+// 箭头函数回调继承 setupEvent 的 this，即页面实例，因此 this.setData / this.selectComponent 均可用
+setupEvent() {
+  zg.on("roomStreamUpdate",
+    async (roomID, updateType, streamList) => {
+      if (updateType === "ADD" && streamList.length > 0) {
+        try {
+          for (const stream of streamList) {
+            // 设置 zego-player 组件属性
+            const zegoPlayerAttr = {
+              componentID: `zego-${stream.streamID}`,
+              playerId: stream.streamID
+            };
+            // 更新，并渲染组件列表
+            this.setData({
+              zegoPlayerList: [...this.data.zegoPlayerList, zegoPlayerAttr]
+            }, async () => {
+              // 通过页面实例获取拉流组件实例
+              const zegoPlayer = this.selectComponent(`#${zegoPlayerAttr.componentID}`);
+              if (zegoPlayer) {
+                // 直接拉取智能体的纯音频流
+                await zg.startPlayingStream(zegoPlayer, stream.streamID);
+              }
+            })
+          }
+        } catch (error) {
+          console.error("拉流失败:", error);
+        }
+      }
+    }
+  );
+}
+```
+
+恭喜你🎉！完成这一步骤后，您已经可以向智能体展示画面并提问，智能体会结合抽帧画面与语音进行回答。
+
+### 退出房间结束通话
+
+客户端调用退出登录接口退出房间，并停止推拉流。同时通知业务后台本次通话结束。业务后台收到结束通话通知后会删除智能体实例，智能体实例会自动退出房间并停止推拉流。这样一次完整的互动就结束了。
+
+```javascript {3,17-23}
+// stopCall 为 Page 页面方法，this 指向页面实例
+async stopCall() {
+  try {
+    const response = await fetch(`${YOUR_SERVER_URL}/api/stop`, { // YOUR_SERVER_URL 为您的业务后台地址
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      }
+    });
+
+    const data = await response.json();
+    console.log('结束通话结果:', data);
+
+    // 停止推流，userStreamId 需与推流时使用的流 ID 一致
+    zg.stopPublishingStream(userStreamId);
+    // 停止拉流，逐个停止已拉取的智能体音频流
+    const zegoPlayerList = this.data.zegoPlayerList;
+    for (const player of zegoPlayerList) {
+      zg.stopPlayingStream(player.playerId);
+    }
+    zg.logoutRoom();
+    // 清空播放组件列表
+    this.setData({ zegoPlayerList: [] });
+
+    return data;
+  } catch (error) {
+    console.error('结束通话失败:', error);
+    throw error;
+  }
+}
+```
+
+以上就是您实现与智能体进行实时视频互动的完整核心流程。
+
+## ZEGO Express SDK 最佳配置实践
+
+为了获得最佳的音视频通话体验，建议按照以下最佳实践使用 ZEGO Express SDK。这些配置可以显著提升智能体音视频交互的质量。
+
+<div>
+- 推流时，设置推流模式为 `RTC`，以获得更低的延迟
+- 视频通话时保持 `enableCamera` 为 `true`，仅语音通话时设置为 `false`，避免不必要的视频采集与推流
+- 使用 `<zego-pusher>` 组件展示本地预览，让用户确认画面正常
+- 抽帧间隔 `SnapshotConfig.Interval` 建议设置为 1000 ms，画面变化频繁的场景可适当减小
+- 使用 `zg.checkSystemRequirements` 提前校验微信版本与权限，避免进入房间后才失败
+</div>
+
+```javascript
+// 在 Page 页面方法中调用，this 指向页面实例
+const zegoPusher = this.selectComponent("#zegoPusher");
+// 推送本地音视频流，设置推流模式为 RTC
+// !mark
+await zegoPusher.startPush(zg, userStreamId, {}, {enableCamera: true, mode: 'RTC'});
+
+// 检查系统要求
+const checkSystemRequirements = async () => {
+  const res = await zg.checkSystemRequirements();
+  if (res.code === 10002) {
+    // 未开启麦克风权限
+    return false;
+  }
+  if (res.code === 10001) {
+    // 当前微信版本过低，无法使用相关组件
+    return false;
+  }
+  return true;
+}
+```
+
+## 其他优化建议
+
+<div>
+- **微信版本**：建议使用较新版本的微信客户端，低版本可能不支持相关组件能力
+- **真机调试**：摄像头采集与画面渲染请在真机上验证，开发者工具模拟器效果有限
+- **网络环境**：确保网络连接稳定，建议使用信号良好的 Wi-Fi 或 4G/5G 网络
+- **抽帧间隔**：合理设置抽帧间隔，间隔过小会增加图片数量与处理费用
+- **页面数量**：避免同一页面渲染过多播放组件，可能影响渲染与推流性能
+- **权限引导**：在进入通话前完成摄像头、麦克风授权引导，减少通话中断
+</div>
+
+## 监听回调
+
+<Warning title="注意">由于 LLM 和 TTS 等参数比较多且复杂，在接入测试过程中容易因为参数配置错误导致智能体不回答或者不说话等各种异常问题。我们强烈建议您在接入测试过程中监听回调，并根据回调信息快速排查问题。</Warning>
+
+<Card title="接收回调" href="/aiagent-server/callbacks/receiving-callback" target="_blank">
+点击查看监听回调指引。监听回调中 Event 为 Exception 的事件。通过 Data.Code 和 Data.Message 可以快速定位问题。
+</Card>

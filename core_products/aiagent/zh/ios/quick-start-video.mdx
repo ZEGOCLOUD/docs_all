@@ -1,0 +1,674 @@
+---
+date: "2026-12-03"
+---
+# 快速发起视频通话
+
+本文档说明如何集成客户端 SDK（ZEGO Express SDK）并在 iOS 端实现与智能体进行视频互动。与[快速发起语音通话](./quick-start.mdx)相比，视频通话主要有两点差异：
+
+- 业务后台创建智能体实例时，需要通过 `InputModalityConfig` 开启多模态输入，智能体才能结合用户视频画面进行回复。
+- 客户端除了推送用户音频流，还需要申请摄像头权限、采集并推送用户视频流。
+
+## 前提条件
+
+- 已在 [ZEGO 控制台](https://console.zego.im/) 创建项目，并申请有效的 AppID 和 ServerSecret，详情请参考 [控制台 - 项目信息](/console/project-info)。
+- 已从[下载页面](./introduction/download.mdx)下载针对 AI Agent 优化的 ZEGO Express SDK，并集成到您的项目中。
+- 已按 [业务后台快速开始指引](/aiagent-server/quick-start) 集成了 AI Agent 相关视频通话的服务端 API。
+- 已确认注册智能体时配置的 LLM 支持图片输入（例如 `qwen3.8-flash`），否则智能体无法识别视频画面。
+
+## 示例代码
+
+以下是接入实时互动 AI Agent API 的业务后台示例代码，您可以参考示例代码来实现自己的业务逻辑。
+
+<CardGroup cols={2}>
+<Card title="业务后台示例代码"  href="https://github.com/ZEGOCLOUD/ai_agent_quick_start_server" target="_blank">
+包含最基本的获取 ZEGO Token、注册智能体、创建智能体实例、删除智能体实例等能力。
+</Card>
+</CardGroup>
+
+以下是客户端示例代码，您可以参考示例代码来实现自己的业务逻辑。
+
+<CardGroup cols={2}>
+<Card title="iOS 客户端示例代码" href="https://github.com/ZEGOCLOUD/ai_agent_quick_start/tree/master/ios" target="_blank">
+包含最基本的登录、推流、拉流、退出房间等能力。
+</Card>
+</CardGroup>
+
+以下视频演示了如何跑通服务端和客户端（iOS）示例代码并跟智能体进行互动。
+
+<Video src="https://doc-media.zego.im/docuo/aaaa65c2d4.mp4" />
+
+## 整体业务流程
+
+1. 服务端，参考[业务后台快速开始](/aiagent-server/quick-start)文档跑通业务后台示例代码，部署好业务后台
+    - 接入实时互动 AI Agent API 管理智能体。
+    - 创建智能体实例时开启多模态输入（`InputModalityConfig`），使智能体能够理解用户视频画面。
+2. 客户端，跑通示例代码
+    - 通过业务后台创建和管理智能体。
+    - 集成 [ZEGO Express SDK](/real-time-voice-ios/quick-start/integrating-sdk) 完成实时通信。
+
+完成以上两个步骤后即可实现将智能体加入房间并与真实用户进行实时音视频互动。
+
+```mermaid
+sequenceDiagram
+    participant 客户端
+    participant 业务后台
+    participant AI Agent 后台
+
+    业务后台->>业务后台: 注册智能体
+    业务后台->>AI Agent 后台: 注册智能体
+    AI Agent 后台-->>业务后台: 智能体信息
+
+    客户端->>客户端: 通话入口申请摄像头/麦克风权限并确定通话模式（video/voice）
+    客户端->>业务后台: 通知业务后台开始通话（携带通话模式）
+    业务后台->>AI Agent 后台: 创建智能体实例（video 模式开启多模态输入）
+    AI Agent 后台->>AI Agent 后台: 智能体登录房间并推流、拉用户流并抽帧
+    AI Agent 后台-->>业务后台:响应
+    业务后台-->>客户端:响应
+
+    客户端->业务后台: 请求 Token
+    业务后台-->>客户端: Token
+
+    客户端->>客户端: 初始化 ZEGO Express SDK 后登录房间并推送音视频流
+
+    客户端->>客户端: 用户拉智能体流
+
+    客户端->>业务后台: 通知业务后台停止通话
+    业务后台->>AI Agent 后台: 删除智能体实例
+    AI Agent 后台-->>业务后台:响应
+    业务后台-->>客户端:响应
+
+    客户端->>客户端: 用户停止推流并退出房间
+```
+
+## 核心能力实现
+
+### 集成 ZEGO Express SDK
+
+请参考 [集成 SDK > 2.2 > 方式三](/real-time-voice-ios/quick-start/integrating-sdk#copy-sdk-file-manually) 手动集成 SDK。集成 SDK 后按以下步骤初始化 ZegoExpressEngine。
+
+<Warning title="注意">
+必须使用[下载 SDK 及 Demo](./introduction/download.mdx)页面针对 AI Agent 优化的 ZEGO Express SDK 版本，否则无法正常显示字幕。
+</Warning>
+
+<div>
+<Steps>
+<Step title="在 Info.plist 文件声明必要的权限">
+视频通话需要同时声明麦克风和摄像头权限。
+
+```xml Info.plist
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    ...
+    <key>UIBackgroundModes</key>
+    <array>
+        <string>audio</string>
+    </array>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>需要访问麦克风以进行语音聊天</string>
+    <key>NSCameraUsageDescription</key>
+    <string>需要访问摄像头以实现视频通话</string>
+</dict>
+</plist>
+```
+</Step>
+<Step title="运行时申请录音权限">
+```oc
+- (void)requestAudioPermission:(void(^)(BOOL granted))completion {
+    /// 需要在项目的 Info.plist 文件中添加麦克风权限的使用说明
+    AVAudioSession *audioSession = [AVAudioSession sharedInstance];
+    [audioSession requestRecordPermission:^(BOOL granted) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            completion(granted);
+        });
+    }];
+}
+```
+</Step>
+<Step title="运行时申请摄像头权限">
+视频通话需要摄像头权限。请使用下面的 `requestCameraPermissionWithCompletion:` 在**通话入口**（登录房间、创建智能体实例之前）请求授权：已授权直接回调 `YES`，未决定时向系统发起请求并回调结果，已拒绝或受限直接回调 `NO`。调用方根据回调结果决定本次走视频通话还是语音通话，详见“通话入口：申请权限并确定通话模式”章节。
+
+```oc
+- (void)requestCameraPermissionWithCompletion:(void(^)(BOOL granted))completion {
+    /// 需要在项目的 Info.plist 文件中添加摄像头权限的使用说明（NSCameraUsageDescription）
+    AVAuthorizationStatus status = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeVideo];
+    if (status == AVAuthorizationStatusAuthorized) {
+        completion(YES);
+    } else if (status == AVAuthorizationStatusNotDetermined) {
+        // 尚未决定，向用户发起授权请求
+        [AVCaptureDevice requestAccessForMediaType:AVMediaTypeVideo completionHandler:^(BOOL granted) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                completion(granted);
+            });
+        }];
+    } else {
+        // 已拒绝或被限制，直接返回 NO，由调用方提示用户前往“设置 > 隐私与安全性 > 相机”中开启
+        dispatch_async(dispatch_get_main_queue(), ^{
+            completion(NO);
+        });
+    }
+}
+```
+</Step>
+<Step title="创建并初始化 ZegoExpressEngine">
+
+```oc {4}
+-(void)initZegoExpressEngine{
+    ZegoEngineProfile* profile = [[ZegoEngineProfile alloc]init];
+    profile.appID = kZegoPassAppId;
+    profile.scenario = ZegoScenarioHighQualityChatroom; //设置该场景可以避免申请相机权限，视频通话需要在推流前调用 enableCamera:YES 开启摄像头
+
+    [ZegoExpressEngine createEngineWithProfile:profile eventHandler:self];
+}
+```
+</Step>
+</Steps>
+</div>
+
+<Note title="说明">
+`HIGH_QUALITY_CHATROOM` 场景下摄像头默认处于关闭状态，因此视频通话需要在获得摄像头权限后、推流前主动调用 `enableCamera:YES` 开启摄像头。摄像头权限统一在“通话入口”章节申请并决定通话模式，推流代码只按已确定的模式执行，不再重复判断权限。
+</Note>
+
+### 通话入口：申请权限并确定通话模式
+
+摄像头授权必须在通话入口完成，也就是在登录房间、通知业务后台创建智能体实例**之前**：先请求摄像头权限，等回调返回后再决定本次走视频通话还是语音通话。不要在推流代码里才判断权限，否则会出现首次通话绕过授权提示、或权限已被拒绝却仍然开麦推流的问题。
+
+权限分流规则：
+
+- **摄像头已授权**：进行视频通话，推送音视频流。视频通话同时需要麦克风，创建实例前还需检查麦克风权限，麦克风未授权则提示用户并终止。
+- **摄像头被拒绝**：先检查麦克风权限。
+    - 麦克风已授权：降级为语音通话，并显式调用 `enableCamera:NO` 关闭摄像头。
+    - 麦克风也被拒绝：提示用户前往系统设置开启权限，终止本次通话——不登录房间、不推流。
+- **通话模式要传给后台**：通知业务后台开始通话时，需要在 `/api/start-video` 请求中带上通话模式（`video` / `voice`），以及本次通话实际的 `user_id`、`room_id`、`user_stream_id`；后台按 `mode` 决定是否开启多模态输入（`video` 开启，`voice` 不开启）。
+
+```oc
+// 通话模式：视频 / 语音
+typedef NS_ENUM(NSInteger, CallMode) {
+    CallModeVideo = 0, // 视频通话
+    CallModeVoice = 1, // 语音通话
+};
+
+// 通话入口：先申请摄像头权限，再决定走视频还是语音
+- (void)startCall {
+    [self requestCameraPermissionWithCompletion:^(BOOL cameraGranted) {
+        if (cameraGranted) {
+            // 摄像头已授权：视频通话同样需要麦克风，创建实例前再检查麦克风权限
+            [self requestMicrophonePermissionWithCompletion:^(BOOL micGranted) {
+                if (!micGranted) {
+                    // 摄像头已授权但麦克风被拒绝：视频通话无法采集音频，提示用户并终止
+                    [self showPermissionAlertWithMessage:@"视频通话需要麦克风权限，请在 设置 > 隐私与安全性 > 麦克风 中开启"];
+                    return;
+                }
+                [self startCallWithMode:CallModeVideo];
+            }];
+            return;
+        }
+        // 摄像头被拒绝，先检查麦克风权限
+        [self requestMicrophonePermissionWithCompletion:^(BOOL micGranted) {
+            if (!micGranted) {
+                // 摄像头和麦克风都被拒绝：提示用户并终止，不登录、不推流
+                [self showPermissionAlertWithMessage:@"请在 设置 > 隐私与安全性 中开启相机和麦克风权限"];
+                return;
+            }
+            // 麦克风可用：降级为语音通话，并提示用户如何恢复视频
+            [self showPermissionAlertWithMessage:@"未获得相机权限，已降级为语音通话；如需视频请在 设置 > 隐私与安全性 > 相机 中开启"];
+            [self startCallWithMode:CallModeVoice];
+        }];
+    }];
+}
+
+// 权限已确定后，携带通话模式通知业务后台，再登录房间推流
+- (void)startCallWithMode:(CallMode)mode {
+    self.callMode = mode;
+    self.callModeDetermined = YES; // 标记本次通话模式已由权限流程确定，作为推流的前置条件
+    [self doStartCallWithMode:mode completion:^(NSInteger code, NSString *message, NSDictionary *data) {
+        if (code != 0) {
+            // 创建智能体实例失败，终止本次通话
+            return;
+        }
+        // 传入有效回调，进房成功/失败都能安全处理
+        [self loginRoomAndPublish:^(BOOL success, NSString *message) {
+            if (!success) {
+                // 进房失败，可在此提示用户
+                NSLog(@"login room failed: %@", message);
+            }
+        }];
+    }];
+}
+
+// 检查麦克风权限：已授权返回 YES，未决定时向系统发起请求，已拒绝返回 NO
+- (void)requestMicrophonePermissionWithCompletion:(void(^)(BOOL granted))completion {
+    AVAudioSessionRecordPermission status = [[AVAudioSession sharedInstance] recordPermission];
+    if (status == AVAudioSessionRecordPermissionGranted) {
+        completion(YES);
+    } else if (status == AVAudioSessionRecordPermissionUndetermined) {
+        [[AVAudioSession sharedInstance] requestRecordPermission:^(BOOL granted) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                completion(granted);
+            });
+        }];
+    } else {
+        // 已被拒绝，直接返回 NO
+        dispatch_async(dispatch_get_main_queue(), ^{
+            completion(NO);
+        });
+    }
+}
+```
+
+<Note title="说明">示例中的 `showPermissionAlertWithMessage:` 为提示弹窗的占位方法，请替换为项目自身的提示 UI。</Note>
+
+<Warning title="注意">
+`startPushlishStream` 只能由上述流程在权限确认后调用。不要在收到房间登录回调或界面点击事件里直接调用推流方法，否则会绕过权限申请。
+</Warning>
+
+### 通知业务后台开始通话
+
+可在客户端确认通话模式后立即通知业务后台开始通话，异步调用可降低通话接通时间。业务后台收到开始通话通知后，使用与客户端相同的 roomID 及关联的 userID 和 streamID [创建智能体实例](/aiagent-server/quick-start#创建智能体实例)，这样智能体就能与真实用户在同一个房间内进行相互推拉流实现音视频互动。请求中需带上通话模式以及本次通话实际的 `user_id`、`room_id`、`user_stream_id`：`video` 时开启多模态输入，`voice` 时按语音配置创建。
+
+<Warning title="注意">默认情况下一个账号下最多同时存在 10 个智能体实例，超过限制后创建智能体实例会失败，如需调整请联系 ZEGO 商务。</Warning>
+
+<Accordion title="通知业务后台的示例代码" defaultOpen="false">
+
+<Note title="说明">以下示例在通知业务后台开始通话时，会传递本次通话实际的 `user_id`、`room_id`、`user_stream_id` 和通话模式 `mode`，业务后台据此创建智能体实例。实际使用时请根据业务需求传递对应的参数。通话模式必须传入，后台才能按 `video` / `voice` 创建对应配置的智能体实例。</Note>
+
+```oc
+// 通知业务后台开始通话
+/**
+ * 开始与AI智能体进行通话
+ *
+ * @param mode 通话模式：CallModeVideo 为视频通话，CallModeVoice 为语音通话
+ * @param completion 完成回调，返回操作结果
+ * @discussion 该方法会向服务器发送开始通话的请求，用于初始化AI智能体实例
+ */
+- (void)doStartCallWithMode:(CallMode)mode completion:(void (^)(NSInteger code, NSString *message, NSDictionary *data))completion {
+    // 后台在 /api/start-video 接口中根据 mode 参数调用 createAgentInstance：video 开启多模态输入，voice 按语音配置创建
+    // !mark
+    NSString *url = [NSString stringWithFormat:@"%@/api/start-video", self.currentBaseURL];
+    NSURL *requestURL = [NSURL URLWithString:url];
+
+    // 创建请求
+    NSMutableURLRequest *request = [[NSMutableURLRequest alloc] initWithURL:requestURL];
+    request.HTTPMethod = @"POST";
+
+    // 设置请求头
+    [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+
+    // 创建请求参数
+    NSMutableDictionary *params = [NSMutableDictionary dictionary];
+    // 传入通话模式，后台据此决定是否需要开启多模态输入
+    params[@"mode"] = (mode == CallModeVideo) ? @"video" : @"voice";
+    // 传入本次通话实际的用户、房间和流 ID，后台使用这些参数创建智能体实例
+    params[@"user_id"] = userID;
+    params[@"room_id"] = roomID;
+    params[@"user_stream_id"] = userStreamID;
+    NSData *jsonData = [NSJSONSerialization dataWithJSONObject:params options:0 error:nil];
+    request.HTTPBody = jsonData;
+
+    // 创建会话
+    NSURLSession *session = [NSURLSession sharedSession];
+
+    // 发送请求
+    NSURLSessionDataTask *task = [session dataTaskWithRequest:request
+                                           completionHandler:^(NSData * _Nullable data,
+                                                            NSURLResponse * _Nullable response,
+                                                            NSError * _Nullable error) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (error) {
+                if (completion) {
+                    completion(-1, @"网络请求失败", nil);
+                }
+                return;
+            }
+
+            NSHTTPURLResponse *httpUrlResponse = (NSHTTPURLResponse *)response;
+            if (httpUrlResponse.statusCode != 200) {
+                if (completion) {
+                    completion(httpUrlResponse.statusCode,
+                             [NSString stringWithFormat:@"服务器错误: %ld", (long)httpUrlResponse.statusCode],
+                             nil);
+                }
+                return;
+            }
+
+            NSError *jsonError;
+            NSDictionary *dict = [NSJSONSerialization JSONObjectWithData:data options:0 error:&jsonError];
+            if (jsonError) {
+                if (completion) {
+                    completion(-2, @"解析响应数据失败", nil);
+                }
+                return;
+            }
+
+            // 解析响应数据
+            NSInteger code = [dict[@"code"] integerValue];
+            NSString *message = dict[@"message"];
+            NSDictionary *responseData = dict[@"data"];
+
+            if (completion) {
+                completion(code, message, responseData);
+            }
+        });
+    }];
+
+    [task resume];
+}
+```
+
+</Accordion>
+
+<Accordion title="业务后台 /api/start-video 示例代码" defaultOpen="false">
+
+<Note title="说明">以下示例演示业务后台如何在 `/api/start-video` 中读取客户端传来的 `mode` 和实际参数：使用请求中的 `user_id`、`room_id`、`user_stream_id` 调用 `CreateAgentInstance`，仅当 `mode` 为 `video` 时添加 `InputModalityConfig`（开启图片输入与抽帧），`voice` 时不添加。`agent_user_id` / `agent_stream_id` 可按业务规则生成。响应中的 `AgentInstanceId` 需返回给客户端保存，用于后续结束通话时删除实例。</Note>
+
+```javascript Server(NodeJS)
+// POST /api/start-video
+// 客户端请求体示例：
+// { "mode": "video", "user_id": "user_1", "room_id": "room_1", "user_stream_id": "stream_user_1" }
+async startCall(req, res) {
+    const { mode, user_id, room_id, user_stream_id } = req.body;
+
+    // 按业务规则生成智能体侧的用户 ID 和流 ID
+    const agentUserId = `agent_${user_id}`;
+    const agentStreamId = `agent_stream_${user_id}`;
+
+    const body = {
+        AgentId: this.agentId,
+        UserId: user_id, // 使用请求中实际的用户 ID
+        RTC: {
+            RoomId: room_id, // 使用请求中实际的房间 ID
+            AgentUserId: agentUserId,
+            AgentStreamId: agentStreamId,
+            UserStreamId: user_stream_id // 使用请求中实际的用户流 ID
+        },
+        MessageHistory: {
+            SyncMode: 1,
+            Messages: [],
+            WindowSize: 10
+        }
+    };
+
+    // 仅视频模式开启多模态输入；语音模式不添加该配置
+    if (mode === 'video') {
+        body.InputModalityConfig = {
+            Modality: ["Text", "Image"],
+            SnapshotConfig: {
+                Enable: true,
+                Interval: 1000 // 抽帧间隔，单位 ms，取值范围 [500, 10000]
+            }
+        };
+    }
+
+    // sendRequest 方法封装了请求的 URL 和公共参数。详情参考：/aiagent-server/api-reference/accessing-server-apis
+    const result = await this.sendRequest('CreateAgentInstance', body);
+    res.json({
+        code: 0,
+        message: 'success',
+        data: { agent_instance_id: result.AgentInstanceId }
+    });
+}
+```
+
+</Accordion>
+
+### 用户进入房间并推流
+
+真实用户登录房间后推流。通话模式已在“通话入口”确定，这里不再判断权限。
+
+<Note title="说明">
+在此场景下需要开启 AI 回声消除以获得更好的效果。
+</Note>
+
+登录用的 token 需要从您的业务后台获取，请参考 [使用 Token 鉴权](/real-time-video-ios-oc/communication/using-token-authentication)。
+
+<Note title="说明">
+请确保 roomID、userID、streamID 在一个 ZEGO APPID 下是唯一的。
+- roomID: 由用户自己定义生成规则,会用来登录 Express SDK 的房间。仅支持数字，英文字符 和 '~', '!', '@', '#', '$', '%', '^', '&', '*', '(', ')', '_', '+', '=', '-', '`', ';', '’', ',', '.', '\<', '\>', ''。如果需要与 Web SDK 互通，请不要使用 '%'。
+- userID: 长度不超过32字节。仅支持数字，英文字符 和 '~', '!', '@', '#', '$', '%', '^', '&', '*', '(', ')', '_', '+', '=', '-', '`', ';', '’', ',', '.', '\<', '\>', '\'。如果需要与 Web SDK 互通，请不要使用 '%'。
+- streamID: 长度不超过256字节。仅支持数字，英文字符 和 '-', '_'。
+</Note>
+
+<Warning title="注意">
+摄像头授权已在“通话入口”章节完成并确定了通话模式，这里只按模式执行：视频模式调用 `enableCamera:YES` 推送音视频；语音模式（摄像头被拒绝降级）显式调用 `enableCamera:NO`，只推音频。不要在推流代码中再次判断权限，也不要存在绕过通话入口直接调用 `startPushlishStream` 的路径。
+</Warning>
+
+<Note title="说明">
+如需在客户端查看自己的画面，可调用 `startPreview` 启动本地预览；本地预览不是必须的。开启 `enableCamera:YES` 后，即使不调用 `startPreview`，AI 也能收到摄像头画面。
+</Note>
+
+```oc 客户端登录房间并推流
+// 记录智能体
+self.streamToPlay = [self getAgentStreamID];
+
+ZegoEngineConfig* engineConfig = [[ZegoEngineConfig alloc] init];
+engineConfig.advancedConfig = @{
+    @"set_audio_volume_ducking_mode":@1,/**该配置是用来做音量闪避的**/
+    @"enable_rnd_volume_adaptive":@"true",/**该配置是用来做播放音量自适用**/
+};
+[ZegoExpressEngine setEngineConfig:engineConfig];
+
+//这个设置只影响AEC（回声消除），我们这里设置为ModeGeneral，是会走我们自研的回声消除，这比较可控，
+//如果其他选项，可能会走系统的回声消除，这在iphone手机上效果可能会更好，但如果在一些android机上效果可能不好
+[[ZegoExpressEngine sharedEngine] setAudioDeviceMode:ZegoAudioDeviceModeGeneral];
+
+// 开启 AI 回声消除
+[[ZegoExpressEngine sharedEngine] enableAGC:TRUE];
+[[ZegoExpressEngine sharedEngine] enableAEC:TRUE];
+[[ZegoExpressEngine sharedEngine] setAECMode:ZegoAECModeAIBalanced];
+[[ZegoExpressEngine sharedEngine] enableANS:TRUE];
+[[ZegoExpressEngine sharedEngine] setANSMode:ZegoANSModeMedium];
+
+// 登录房间并推流（权限已在通话入口申请，通话模式已确定）
+- (void)loginRoomAndPublish:(void (^)(BOOL success, NSString *message))completion {
+    [self loginRoom:^(int errorCode, NSDictionary *extendedData) {
+        if (errorCode!=0) {
+            NSString* errorMsg =[NSString stringWithFormat:@"进入语音房间失败:%d", errorCode];
+            if (completion) {
+                completion(NO, errorMsg);
+            }
+            return;
+        }
+
+        //进房后开始推流
+        [self startPushlishStream];
+        if (completion) {
+            completion(YES, nil);
+        }
+    }];
+}
+
+// 推流：仅按通话入口已确定的模式执行，不再判断权限
+- (void)startPushlishStream {
+    // 防呆：未经通话入口确定模式的流程一律不允许推流，避免绕过权限申请
+    if (!self.callModeDetermined) {
+        return;
+    }
+
+    if (self.callMode == CallModeVideo) {
+        // 视频模式：入口已确保摄像头已授权，视频通话需要开启摄像头
+        [[ZegoExpressEngine sharedEngine] enableCamera:YES];
+    } else {
+        // 语音模式（摄像头被拒绝后降级）：显式关闭摄像头，只推送音频
+        [[ZegoExpressEngine sharedEngine] enableCamera:NO];
+    }
+
+    // 推送流：视频模式下为音视频流，语音模式下为纯音频流
+    [[ZegoExpressEngine sharedEngine] startPublishingStream:userStreamID];
+    // 设置麦克风静音状态，NO 表示不静音，YES 表示静音
+    [[ZegoExpressEngine sharedEngine] muteMicrophone:NO];
+}
+```
+
+### 拉智能体流
+
+默认只有一个真实用户及智能体在同一个房间内，所以拉流时默认新增的就是智能体流。
+
+```oc 客户端拉智能体的流 {10}
+//监听房间流信息更新状态，拉取智能体流播放
+- (void)onRoomStreamUpdate:(ZegoUpdateType)updateType
+                streamList:(NSArray<ZegoStream *> *)streamList
+              extendedData:(nullable NSDictionary *)extendedData
+                    roomID:(NSString *)roomID{
+    if (updateType == ZegoUpdateTypeAdd) {
+        for (int i=0; i<streamList.count; i++) {
+            ZegoStream* item = [streamList objectAtIndex:i];
+
+            [self startPlayStream:item.streamID];
+        }
+    } else if(updateType == ZegoUpdateTypeDelete) {
+        for (int i=0; i<streamList.count; i++) {
+            ZegoStream* item = [streamList objectAtIndex:i];
+            [[ZegoExpressEngine sharedEngine] stopPlayingStream:item.streamID];
+        }
+    }
+}
+```
+
+恭喜你🎉！完成这一步骤后，您已经可以向智能体展示画面并提问，智能体都会结合抽帧画面和语音回答您的问题！
+
+<Note title="说明">
+视频通话会产生额外的视频采集、推流和抽帧处理费用，请根据业务需要合理设置抽帧间隔。
+</Note>
+
+### 退出房间结束通话
+
+客户端调用退出登录接口退出房间，并停止推拉流。同时通知业务后台本次通话结束。业务后台收到结束通话通知后会删除智能体实例，智能体实例会自动退出房间并停止推拉流。这样一次完整的互动就结束了。
+
+```oc {9,69}
+/**
+ * 通知业务后台结束通话
+ *
+ * @param completion 完成回调，返回操作结果
+ * @discussion 该方法会向服务器发送结束通话的请求，用于释放AI智能体实例
+ */
+- (void)doStopCallWithCompletion:(void (^)(NSInteger code, NSString *message, NSDictionary *data))completion {
+    // 构建请求URL
+    NSString *url = [NSString stringWithFormat:@"%@/api/stop", self.currentBaseURL];
+    NSURL *requestURL = [NSURL URLWithString:url];
+
+    // 创建请求
+    NSMutableURLRequest *request = [[NSMutableURLRequest alloc] initWithURL:requestURL];
+    request.HTTPMethod = @"POST";
+
+    // 设置请求头
+    [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+
+    // 创建请求参数
+    NSMutableDictionary *params = [NSMutableDictionary dictionary];
+    NSData *jsonData = [NSJSONSerialization dataWithJSONObject:params options:0 error:nil];
+    request.HTTPBody = jsonData;
+
+    // 创建会话
+    NSURLSession *session = [NSURLSession sharedSession];
+
+    // 发送请求
+    NSURLSessionDataTask *task = [session dataTaskWithRequest:request
+                                           completionHandler:^(NSData * _Nullable data,
+                                                            NSURLResponse * _Nullable response,
+                                                            NSError * _Nullable error) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (error) {
+                if (completion) {
+                    completion(-1, @"网络请求失败", nil);
+                }
+                return;
+            }
+
+            NSHTTPURLResponse *httpUrlResponse = (NSHTTPURLResponse *)response;
+            if (httpUrlResponse.statusCode != 200) {
+                if (completion) {
+                    completion(httpUrlResponse.statusCode,
+                             [NSString stringWithFormat:@"服务器错误: %ld", (long)httpUrlResponse.statusCode],
+                             nil);
+                }
+                return;
+            }
+
+            NSError *jsonError;
+            NSDictionary *dict = [NSJSONSerialization JSONObjectWithData:data options:0 error:&jsonError];
+            if (jsonError) {
+                if (completion) {
+                    completion(-2, @"解析响应数据失败", nil);
+                }
+                return;
+            }
+
+            // 解析响应数据
+            NSInteger code = [dict[@"code"] integerValue];
+            NSString *message = dict[@"message"];
+            NSDictionary *responseData = dict[@"data"];
+
+            if (completion) {
+                completion(code, message, responseData);
+            }
+
+            // 停止推流并退出房间
+            [[ZegoExpressEngine sharedEngine] stopPublishingStream];
+            [[ZegoExpressEngine sharedEngine] logoutRoom];
+        });
+    }];
+
+    [task resume];
+}
+```
+
+以上就是您实现与智能体进行实时音视频互动的完整核心流程。
+
+## ZEGO Express SDK 最佳配置实践
+
+为了获得最佳的音频通话体验，建议按照以下最佳实践配置 ZEGO Express SDK。这些配置可以显著提升智能体语音交互的质量。
+
+**进房间前设置：**
+<div>
+- 开启传统音频 3A 处理（回声消除AEC、自动增益控制AGC、噪声抑制ANS）
+- 设置房间的使用场景为高品质语聊房场景，SDK 会针对不同的场景采取不同的优化策略
+- 设置音频设备模式为默认模式
+- 开启 AI 回声消除，提高回声消除效果（该功能需要联系 ZEGO 技术支持获取对应版本的 ZEGOExpress SDK）
+- 配置音量闪避，避免声音冲突
+- 启用播放音量自适应，提升用户体验
+- 启用适度的噪声抑制模式
+</div>
+
+```oc
+ZegoEngineProfile* profile = [[ZegoEngineProfile alloc]init];
+profile.appID = kZegoAppId;
+profile.scenario = ZegoScenarioHighQualityChatroom; //设置该场景可以避免申请相机权限，视频通话需要在推流前调用 enableCamera:YES 开启摄像头，接入方应按自己的业务场景设置具体值
+ZegoEngineConfig* engineConfig = [[ZegoEngineConfig alloc] init];
+engineConfig.advancedConfig = @{
+    @"set_audio_volume_ducking_mode":@1,/**配置音量闪避，避免声音冲突**/
+    @"enable_rnd_volume_adaptive":@"true",/**启用播放音量自适应**/
+};
+[ZegoExpressEngine setEngineConfig:engineConfig];
+[ZegoExpressEngine createEngineWithProfile:profile eventHandler:self];
+// 开启传统音频 3A 处理
+[[ZegoExpressEngine sharedEngine] enableAGC:TRUE];
+[[ZegoExpressEngine sharedEngine] enableAEC:TRUE];
+[[ZegoExpressEngine sharedEngine] enableANS:TRUE];
+// 开启 AI 回声消除
+[[ZegoExpressEngine sharedEngine] setAECMode:ZegoAECModeAIBalanced];
+// 开启适度的噪声抑制模式
+[[ZegoExpressEngine sharedEngine] setANSMode:ZegoANSModeMedium];
+```
+
+<Note title="说明">
+视频通话场景下，还需按“通话入口”确定的模式处理摄像头：视频模式在推流前调用 `enableCamera:YES` 开启摄像头；语音模式（摄像头被拒绝降级）显式调用 `enableCamera:NO`。
+</Note>
+
+## 其他优化建议
+
+<div>
+- **设备兼容性**：建议在 iOS 12.0 及以上系统版本中运行，并使用支持摄像头的真机调试
+- **网络环境**：确保网络连接稳定，视频通话建议使用信号良好的 Wi-Fi 或 4G/5G 网络
+- **音视频设备**：使用质量较好的麦克风、扬声器和摄像头
+- **权限申请**：在通话入口（登录房间、创建实例前）统一调用 `requestCameraPermissionWithCompletion:` 并等待回调，再决定视频或语音；摄像头已授权时还要检查麦克风权限，麦克风已授权才走视频通话，麦克风被拒绝则提示并终止；摄像头被拒绝时先检查麦克风，麦克风已授权才降级语音并显式 `enableCamera:NO`，麦克风也被拒绝则提示用户并终止，不推流。降级语音时必须在 `/api/start-video` 中传入 `voice` 模式，后台才能按语音配置创建实例
+- **抽帧间隔**：根据业务对画面识别实时性的要求，合理设置 `SnapshotConfig.Interval`，避免不必要的视频处理开销
+</div>
+
+## 监听回调
+
+<Warning title="注意">由于 LLM 和 TTS 等参数比较多且复杂，在接入测试过程中容易因为参数配置错误导致的智能体不回答或者不说话等各种异常问题。我们强烈建议您在接入测试过程中监听回调，并根据回调信息快速排查问题。</Warning>
+
+<Card title="接收回调" href="/aiagent-server/callbacks/receiving-callback" target="_blank">
+点击查看监听回调指引。监听回调中 Event 为 Exception 的事件。通过 Data.Code 和 Data.Message 可以快速定位问题。
+</Card>
