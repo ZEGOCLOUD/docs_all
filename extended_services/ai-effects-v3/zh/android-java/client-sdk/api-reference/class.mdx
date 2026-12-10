@@ -12,7 +12,7 @@ docType: API
 
 ## ZegoEffects
 
-Java 主入口为 `im.zego.effects.ZegoEffects`。创建完成回调通过主线程交付。图像处理、效果设置和释放在业务处理线程串行调用。纹理接口使用初始化时绑定的 EGL 上下文。
+Java 主入口为 `im.zego.effects.ZegoEffects`。鉴权错误在主线程交付。图像处理、效果设置和释放在业务处理线程串行调用。纹理接口使用初始化时绑定的 EGL 上下文。
 
 *Declared in `ZegoEffects.java`*
 
@@ -24,78 +24,17 @@ Java 主入口为 `im.zego.effects.ZegoEffects`。创建完成回调通过主线
   parent_name="ZegoEffects"
   parent_type="class"
   prefixes={["static"]}
-  desc="创建实例并在后台启动在线鉴权，返回时不保证鉴权已经完成。">
+  desc="创建实例并启动后台在线鉴权。">
 
-**参数**
+取得实例后立即注册 [ZegoEffectsEventHandler](./interface.mdx#zegoeffectseventhandler)。鉴权在后台执行，错误通过 `onError` 在主线程交付。 创建可在主线程调用，首次加载原生库和准备资源时建议使用业务线程。等待期间可以提交帧，最终失败或超时后透传原帧。
 
-| 名称 | 类型 | 描述 |
-| --- | --- | --- |
-| `appID` | `long` | ZEGO 控制台分配的 AppID，必须大于 0。 |
-| `appSign` | `String` | 对应 AppID 的非空 AppSign。 |
-| `context` | `Context` | 应用上下文，用于读取包名、资源和应用私有目录，不得为 null。 |
+| 参数 | 说明 |
+| --- | --- |
+| `appID` | ZEGO 控制台分配的正整数 AppID。 |
+| `appSign` | 对应 AppID 的非空 AppSign。 |
+| `context` | 应用上下文，用于读取包名、资源和应用私有目录。 |
 
-**详情**
-
-创建实例并在后台启动在线鉴权，返回时不保证鉴权已经完成。
-
-建议在后台线程调用。在线鉴权等待期间可以处理，最终失败或超时后处理接口透传原帧； 失败通过实例的事件处理器异步通知。 Android 8.0 以下或设备缺少 OpenGL ES 3.1 时，返回仅直通输入的实例并记录日志。
-
-**返回值**
-
-可接入视频链路的实例；无法创建实例时返回 null。
-
-</ParamField>
-
-<ParamField
-  name="create"
-  prototype="public static void create( long appID, String appSign, Context context, IAsyncEffectCallback callback);"
-  parent_name="ZegoEffects"
-  parent_type="class"
-  anchor_suffix="-callback"
-  prefixes={["static"]}
-  desc="在线创建实例，并通过主线程异步回调通知首次鉴权结果。">
-
-**参数**
-
-| 名称 | 类型 | 描述 |
-| --- | --- | --- |
-| `appID` | `long` | ZEGO 控制台分配的 AppID，必须大于 0。 |
-| `appSign` | `String` | 对应 AppID 的非空 AppSign。 |
-| `context` | `Context` | 应用上下文，用于读取包名、资源和应用私有目录，不得为 null。 |
-| `callback` | `IAsyncEffectCallback` | 创建完成回调；传 null 时不执行创建。 |
-
-**详情**
-
-在线创建实例，并通过主线程异步回调通知首次鉴权结果。
-
-成功时回调返回实例和错误码 0。设备缺少 OpenGL ES 3.1 时，回调返回 `ZegoEffectsErrorCode#EXT_GLES_UNSUPPORTED` 和仅直通输入的实例，此实例不启动在线鉴权。 Android 8.0 以下，回调返回 Java 直通实例和 `ZegoEffectsErrorCode#EXT_ANDROID_VERSION_UNSUPPORTED`。 其他创建失败返回 null 和非 0 错误码。创建结果通过回调通知一次。 收到成功通知后持有实例，并在后台线程初始化和处理图像。 建议将初始化和图像处理安排到同一后台串行队列，以保证调用顺序。
-
-</ParamField>
-
-<ParamField
-  name="getAuthInfo"
-  prototype="public static String getAuthInfo(String appSign, Context context);"
-  parent_name="ZegoEffects"
-  parent_type="class"
-  prefixes={["static"]}
-  desc="生成包含当前 Android 应用包名的授权信息。">
-
-**参数**
-
-| 名称 | 类型 | 描述 |
-| --- | --- | --- |
-| `appSign` | `String` | ZEGO 控制台分配的 AppSign，不得为 null。 |
-| `context` | `Context` | 应用上下文，用于读取包名，不得为 null。 |
-
-**详情**
-
-生成包含当前 Android 应用包名的授权信息。
-
-此方法只生成授权信息，不获取许可证，也不表示鉴权成功；不要将 AppSign 写入日志。
-
-**返回值**
-
-授权信息字符串；参数无效或生成失败时返回 null。
+返回实例。无法创建时返回 `null`。系统版本过低或缺少 OpenGL ES 3.1 时返回直通实例。
 
 </ParamField>
 
@@ -391,16 +330,12 @@ effects 高级功能开关，如不设置，默认不使用特殊功能。使用
 
 <ParamField
   name="setBlusher"
-  prototype="public abstract ZegoEffects setBlusher(String path);"
+  prototype="public abstract ZegoEffects setBlusher(ZegoEffectsBlusherType type);"
   parent_name="ZegoEffects"
   parent_type="class"
-  desc="设置腮红资源，设置 [null] 默认去除腮红效果。">
+  desc="选择或清除内置腮红。">
 
-**参数**
-
-| 名称 | 类型 | 描述 |
-| --- | --- | --- |
-| `path` | `String` | 素材的绝对路径。 |
+在处理环境就绪后调用。传入 [ZegoEffectsBlusherType](./enum.mdx#zegoeffectsblushertype) 选择内置腮红，传 `ZegoEffectsBlusherType.None` 清除选款。使用对应的参数接口调整强度。返回当前实例，支持链式调用。
 
 </ParamField>
 
@@ -446,16 +381,12 @@ effects 高级功能开关，如不设置，默认不使用特殊功能。使用
 
 <ParamField
   name="setColoredcontacts"
-  prototype="public abstract ZegoEffects setColoredcontacts(String path);"
+  prototype="public abstract ZegoEffects setColoredcontacts(ZegoEffectsColoredcontactsType type);"
   parent_name="ZegoEffects"
   parent_type="class"
-  desc="设置美瞳资源，设置 [null] 默认去除美瞳效果。">
+  desc="选择或清除内置美瞳。">
 
-**参数**
-
-| 名称 | 类型 | 描述 |
-| --- | --- | --- |
-| `path` | `String` | 素材的绝对路径。 |
+在处理环境就绪后调用。传入 [ZegoEffectsColoredcontactsType](./enum.mdx#zegoeffectscoloredcontactstype) 选择内置美瞳，传 `ZegoEffectsColoredcontactsType.None` 清除选款。使用对应的参数接口调整强度。返回当前实例，支持链式调用。
 
 </ParamField>
 
@@ -501,16 +432,12 @@ effects 高级功能开关，如不设置，默认不使用特殊功能。使用
 
 <ParamField
   name="setEyeliner"
-  prototype="public abstract ZegoEffects setEyeliner(String path);"
+  prototype="public abstract ZegoEffects setEyeliner(ZegoEffectsEyelinerType type);"
   parent_name="ZegoEffects"
   parent_type="class"
-  desc="设置眼线资源，设置 [null] 默认去除眼线效果。">
+  desc="选择或清除内置眼线。">
 
-**参数**
-
-| 名称 | 类型 | 描述 |
-| --- | --- | --- |
-| `path` | `String` | 素材的绝对路径。 |
+在处理环境就绪后调用。传入 [ZegoEffectsEyelinerType](./enum.mdx#zegoeffectseyelinertype) 选择内置眼线，传 `ZegoEffectsEyelinerType.None` 清除选款。使用对应的参数接口调整强度。返回当前实例，支持链式调用。
 
 </ParamField>
 
@@ -566,16 +493,12 @@ effects 高级功能开关，如不设置，默认不使用特殊功能。使用
 
 <ParamField
   name="setMakeup"
-  prototype="public abstract ZegoEffects setMakeup(String path);"
+  prototype="public abstract ZegoEffects setMakeup(ZegoEffectsMakeupType type);"
   parent_name="ZegoEffects"
   parent_type="class"
-  desc="设置风格妆资源，设置 [null] 默认去除风格妆效果。">
+  desc="选择或清除内置风格妆。">
 
-**参数**
-
-| 名称 | 类型 | 描述 |
-| --- | --- | --- |
-| `path` | `String` | 素材的绝对路径。 |
+在处理环境就绪后调用。传入 [ZegoEffectsMakeupType](./enum.mdx#zegoeffectsmakeuptype) 选择内置风格妆，传 `ZegoEffectsMakeupType.None` 清除选款。使用对应的参数接口调整强度。风格妆与单项美妆互斥。返回当前实例，支持链式调用。
 
 </ParamField>
 
@@ -857,16 +780,12 @@ effects 高级功能开关，如不设置，默认不使用特殊功能。使用
 
 <ParamField
   name="setEyelashes"
-  prototype="public abstract ZegoEffects setEyelashes(String path);"
+  prototype="public abstract ZegoEffects setEyelashes(ZegoEffectsEyelashesType type);"
   parent_name="ZegoEffects"
   parent_type="class"
-  desc="设置眼睫毛资源,设置 [null] 默认去除眼睫毛效果。">
+  desc="选择或清除内置眼睫毛。">
 
-**参数**
-
-| 名称 | 类型 | 描述 |
-| --- | --- | --- |
-| `path` | `String` | 素材的绝对路径。 |
+在处理环境就绪后调用。传入 [ZegoEffectsEyelashesType](./enum.mdx#zegoeffectseyelashestype) 选择内置眼睫毛，传 `ZegoEffectsEyelashesType.None` 清除选款。使用对应的参数接口调整强度。返回当前实例，支持链式调用。
 
 </ParamField>
 
@@ -927,16 +846,12 @@ effects 高级功能开关，如不设置，默认不使用特殊功能。使用
 
 <ParamField
   name="setEyeshadow"
-  prototype="public abstract ZegoEffects setEyeshadow(String path);"
+  prototype="public abstract ZegoEffects setEyeshadow(ZegoEffectsEyeshadowType type);"
   parent_name="ZegoEffects"
   parent_type="class"
-  desc="设置眼影资源，设置 [null] 默认去除眼影效果。">
+  desc="选择或清除内置眼影。">
 
-**参数**
-
-| 名称 | 类型 | 描述 |
-| --- | --- | --- |
-| `path` | `String` | 素材的绝对路径。 |
+在处理环境就绪后调用。传入 [ZegoEffectsEyeshadowType](./enum.mdx#zegoeffectseyeshadowtype) 选择内置眼影，传 `ZegoEffectsEyeshadowType.None` 清除选款。使用对应的参数接口调整强度。返回当前实例，支持链式调用。
 
 </ParamField>
 
@@ -957,20 +872,12 @@ effects 高级功能开关，如不设置，默认不使用特殊功能。使用
 
 <ParamField
   name="setFilter"
-  prototype="public abstract ZegoEffects setFilter(String path);"
+  prototype="public abstract ZegoEffects setFilter(ZegoEffectsFilterType type);"
   parent_name="ZegoEffects"
   parent_type="class"
-  desc="设置滤镜素材或强度。">
+  desc="选择或清除内置滤镜。">
 
-**参数**
-
-| 名称 | 类型 | 描述 |
-| --- | --- | --- |
-| `path` | `String` | 素材的绝对路径。 |
-
-**详情**
-
-设置绝对路径的风格滤镜 .bundle 或 512×512 LUT 图片，自动启用并覆盖上一款。 在 initEnv 后与处理帧在同一后台队列调用；null、空字符串移除。 资源无效通过错误事件报告 5000105，保留此前有效选择。
+在处理环境就绪后调用。传入 [ZegoEffectsFilterType](./enum.mdx#zegoeffectsfiltertype) 选择内置滤镜，传 `ZegoEffectsFilterType.None` 清除选款。更换款式沿用当前滤镜强度，初始强度为 50。强度为 0 时保留选款。返回当前实例，支持链式调用。
 
 </ParamField>
 
@@ -995,16 +902,12 @@ effects 高级功能开关，如不设置，默认不使用特殊功能。使用
 
 <ParamField
   name="setLipstick"
-  prototype="public abstract ZegoEffects setLipstick(String path);"
+  prototype="public abstract ZegoEffects setLipstick(ZegoEffectsLipstickType type);"
   parent_name="ZegoEffects"
   parent_type="class"
-  desc="设置口红资源，设置 [null] 默认去除口红效果。">
+  desc="选择或清除内置口红。">
 
-**参数**
-
-| 名称 | 类型 | 描述 |
-| --- | --- | --- |
-| `path` | `String` | 素材的绝对路径。 |
+在处理环境就绪后调用。传入 [ZegoEffectsLipstickType](./enum.mdx#zegoeffectslipsticktype) 选择内置口红，传 `ZegoEffectsLipstickType.None` 清除选款。使用对应的参数接口调整强度。返回当前实例，支持链式调用。
 
 </ParamField>
 
@@ -1891,76 +1794,6 @@ effects 高级功能开关，如不设置，默认不使用特殊功能。使用
 **返回值**
 
 处理结果纹理 ID；没有有效处理结果或调用失败时返回输入纹理 ID。
-
-</ParamField>
-
-<ParamField
-  name="setLicense"
-  prototype="public abstract int setLicense(String license);"
-  parent_name="ZegoEffects"
-  parent_type="class"
-  desc="设置并在本地验证已有实例的许可证内容，不发起获取许可证的网络请求。">
-
-**参数**
-
-| 名称 | 类型 | 描述 |
-| --- | --- | --- |
-| `license` | `String` | 许可证内容字符串，不是文件路径；null 或空字符串清除当前许可证。 |
-
-**详情**
-
-设置并在本地验证已有实例的许可证内容，不发起获取许可证的网络请求。
-
-同步创建的实例以手动设置为准，并停止该实例的后台取证与续期。 带回调创建的实例继续按原计划续期。验证失败会清除当前许可证，应检查返回码。
-
-**返回值**
-
-0 表示成功；null 或空字符串返回 5000001；已销毁实例返回 5900007， 其他失败返回底层错误码。
-
-</ParamField>
-
-<ParamField
-  name="getAuthStatus"
-  prototype="public int getAuthStatus();"
-  parent_name="ZegoEffects"
-  parent_type="class"
-  desc="当前授权状态。">
-
-**详情**
-
-当前授权状态。0 表示有效，5900010 表示等待首次结果。
-
-</ParamField>
-
-<ParamField
-  name="getProcessingAuthStatus"
-  prototype="public int getProcessingAuthStatus();"
-  parent_name="ZegoEffects"
-  parent_type="class"
-  desc="返回 0 时允许处理，包括在线鉴权的启动阶段。">
-
-**详情**
-
-返回 0 时允许处理，包括在线鉴权的启动阶段。
-
-</ParamField>
-
-<ParamField
-  name="observeInitialAuth"
-  prototype="public void observeInitialAuth(IAsyncEffectCallback observer);"
-  parent_name="ZegoEffects"
-  parent_type="class"
-  desc="订阅同步创建实例的首次授权结果，主线程交付。">
-
-**参数**
-
-| 名称 | 类型 | 描述 |
-| --- | --- | --- |
-| `observer` | `IAsyncEffectCallback` | 首次授权结果观察者。 |
-
-**详情**
-
-订阅同步创建实例的首次授权结果，主线程交付。
 
 </ParamField>
 

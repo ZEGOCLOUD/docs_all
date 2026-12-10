@@ -52,7 +52,7 @@
 选择“配置属性 > 链接器 > 输入”菜单，在“附加依赖项”中添加 “ZegoEffects.lib”。
 <Frame width="512" height="auto" caption=""><img src="https://doc-media.zego.im/sdk-doc/Pics/AI_Vision/QuickStarts/integration_Windows_1.png" alt="integration_Windows_1.png"/></Frame>
 
-4. 将 `SDK/bin/x64` 中的全部 DLL 复制到应用 EXE 同级目录。
+4. 将 `SDK/bin/x64` 中的全部 DLL（包括随包提供的 VC++ 运行库）复制到应用 EXE 同级目录，并随应用一起分发。
 
 ## 导入资源和模型
 
@@ -70,14 +70,14 @@
 </Note>
 
 </Step>
-<Step title="指定路径">
+<Step title="选择内置效果或准备背景文件">
 
-使用自定义滤镜、美妆或替换背景时，准备完整素材并指定路径。应用需有权限读取资源文件及目录。如需通过公开配置接口注册自定义 SDK 资源，先向 ZEGO 技术支持确认资源格式，并在创建实例前调用相关接口。
+使用 SDK 提供的枚举选择内置滤镜和美妆。替换背景时提供应用可读取的本地文件绝对路径。
 
 </Step>
 <Step title="加载资源和模型">
 
-默认资源随 SDK 初始化。自定义素材按 [滤镜](../guides/filters.mdx)、[美妆](../guides/makeups.mdx) 和 [背景分割](../guides/background-segmentation.mdx) 中的步骤加载。
+默认资源随 SDK 初始化。滤镜、美妆和背景的设置分别见[滤镜](../guides/filters.mdx)、[美妆](../guides/makeups.mdx)和[背景分割](../guides/background-segmentation.mdx)。
 
 </Step>
 </Steps>
@@ -90,7 +90,8 @@
 | 人脸检测及关键点模型 | 人脸检测、美型和美妆定位 | SDK 内置 |
 | 人像分割模型 | 人物与背景分离 | SDK 内置 |
 | 肤色预设 | 肤色调整 | SDK 内置，按预设标识选择 |
-| 滤镜、美妆及背景素材 | 自定义效果 | 应用按功能传入素材路径 |
+| 滤镜、美妆 | 调色和上妆 | SDK 内置，按枚举选款 |
+| 自定义背景 | 背景替换 | 应用传入文件绝对路径 |
 
 ## 运行示例源码
 
@@ -102,12 +103,12 @@
 </Step>
 <Step title="使用 IDE 打开项目">
 
-如需从源码验证，在 Visual Studio 中新建 x64 C/C++ 控制台项目并 [集成 SDK](#集成-sdk)。将 [实现图像处理](#实现步骤) 的最小示例加入项目。
+如需从源码验证，在 Visual Studio 中新建 x64 C/C++ 控制台项目并 [集成 SDK](#集成-sdk)。将 [实现图像处理](#使用步骤) 的最小示例加入项目。
 
 </Step>
 <Step title="配置鉴权信息">
 
-准备对应平台的在线授权参数或离线许可证。示例函数接收许可证内容，Demo 界面可输入在线凭据或导入许可证文件。
+准备适用于 Windows 的 AppID 和 AppSign。示例函数接收在线配置。图形 Demo 可通过 `--auth-config` 或 `FX_AUTH_CONFIG` 指定本机授权 JSON 文件。
 
 </Step>
 <Step title="编译运行">
@@ -117,80 +118,122 @@
 </Step>
 </Steps>
 
-## 实现步骤
+<a id="实现步骤"></a>
+
+## 使用步骤
+
+### API 调用时序
+
+创建函数返回 0 表示已取得句柄。注册回调后即可初始化，SDK 在后台进行在线鉴权，最终失败或超时后透传原帧。
+
+```mermaid
+sequenceDiagram
+    participant App as Windows 应用
+    participant SDK as ZegoEffects SDK
+    App->>SDK: zego_effects_ext_create_online
+    SDK-->>App: 返回 0 并交付句柄，后台进行鉴权
+    App->>SDK: zego_register_error_callback
+    Note over App,SDK: 鉴权最终失败通过错误回调通知
+    App->>SDK: zego_effects_init_env
+    App->>SDK: zego_effects_set_smooth_param / zego_effects_enable_smooth
+    alt 视频
+        loop 逐帧处理
+            App->>SDK: zego_effects_ext_process_image_buffer_rgb 或<br/>zego_effects_ext_process_image_buffer_yuv
+            SDK-->>App: 返回帧处理结果，输出有效时写回缓冲区
+        end
+    else 单张图片
+        App->>SDK: zego_effects_ext_process_photo_rgb 或<br/>zego_effects_ext_process_photo_yuv
+        SDK-->>App: 返回当前图片结果，输出有效时写回缓冲区
+    end
+    App->>SDK: zego_effects_uninit_env
+    App->>SDK: zego_effects_destroy
+```
 
 ### 1. 创建 Effects 对象
 
-可以通过线上鉴权获取已授权的实例。下面的完整示例使用离线许可证内容。详情见 [在线鉴权](./online-authentication.mdx)。
+<Steps>
+<Step title="准备在线鉴权配置">
+
+填写 AppID、AppSign、应用私有的可写缓存路径以及配置结构体的 `struct_size`。详见[在线鉴权](./online-authentication.mdx)。
+
+</Step>
+<Step title="创建实例并注册回调">
+
+调用 [zego_effects_ext_create_online](../client-sdk/api-reference/class.mdx#zego_effects_ext_create_online)。函数返回 0 后，立即调用 [zego_register_error_callback](../client-sdk/api-reference/class.mdx#zego_register_error_callback)。从错误回调触发的后续业务操作应投递到业务线程。
+
+</Step>
+</Steps>
 
 ### 2. 初始化 Effects 对象
 
-初始化的宽高使用实际输入尺寸。持续处理视频时只创建和初始化一次。
+<Steps>
+<Step title="初始化处理环境">
 
-环境就绪后开启所需效果并设置强度，例如磨皮。更多参数见 [美颜](../guides/face-beautification.mdx)。
+使用待处理图像的实际宽高调用 [zego_effects_init_env](../client-sdk/api-reference/class.mdx#zego_effects_init_env)。同一段视频可复用实例和处理环境。以下示例中的 `effects` 为在线鉴权返回的有效句柄。
+
+```c
+zego_effects_init_env(effects, width, height);
+```
+
+</Step>
+<Step title="开启所需效果">
+
+例如，调用 [zego_effects_set_smooth_param](../client-sdk/api-reference/class.mdx#zego_effects_set_smooth_param) 将磨皮强度设为 50，再调用 [zego_effects_enable_smooth](../client-sdk/api-reference/class.mdx#zego_effects_enable_smooth) 开启磨皮。其他效果见[美颜](../guides/face-beautification.mdx)、[美型](../guides/shape-retouch.mdx)和[背景分割](../guides/background-segmentation.mdx)。
+
+```c
+struct zego_effects_smooth_param smooth = { .intensity = 50 };
+zego_effects_set_smooth_param(effects, &smooth);
+zego_effects_enable_smooth(effects, true);
+```
+
+</Step>
+</Steps>
 
 ### 3. 处理图像
 
-通过 RGB 或 YUV 内存接口处理图像。
+| 使用场景 | 输入格式 | 处理接口 |
+| --- | --- | --- |
+| 视频 RGB 帧 | BGRA32、RGBA32 | [zego_effects_ext_process_image_buffer_rgb](../client-sdk/api-reference/class.mdx#zego_effects_ext_process_image_buffer_rgb) |
+| 视频 YUV 帧 | I420、YV12、NV12、NV21 | [zego_effects_ext_process_image_buffer_yuv](../client-sdk/api-reference/class.mdx#zego_effects_ext_process_image_buffer_yuv) |
+| 单张 RGB 图片 | BGRA32、RGBA32 | [zego_effects_ext_process_photo_rgb](../client-sdk/api-reference/class.mdx#zego_effects_ext_process_photo_rgb) |
+| 单张 YUV 图片 | I420、YV12、NV12、NV21 | [zego_effects_ext_process_photo_yuv](../client-sdk/api-reference/class.mdx#zego_effects_ext_process_photo_yuv) |
+
+使用已创建的实例同步处理一张 BGRA32 图片。调用方传入有效的 `result` 指针以及紧密排列的可写像素数据。函数返回 `0` 表示已填写结果。仅在 `result.code` 为 `0` 且 `result.disposition` 为 `ZEF_EXT_FRAME_OUTPUT_VALID` 时使用写回的结果。首次鉴权期间可能返回 `ZEF_EXT_FRAME_PASSTHROUGH`。可以使用原图并保留实例，供后续处理任务调用。
 
 ```c
-#include <stddef.h>
 #include "zego_effects_ext.h"
 
-int apply_smoothing(const char *license, unsigned char *bgra,
-                    unsigned int bytes, int width, int height) {
-    if (!license || !bgra || width <= 0 || height <= 0 ||
-        (unsigned long long)width * height * 4 > bytes) {
-        return 5000006;
-    }
-
-    zef_handle effects = NULL;
-    zego_effects_create(&effects, license);
-    if (!effects) return 5900007;
-
-    int code = zego_effects_ext_get_auth_status(effects);
-    if (code != 0) {
-        zego_effects_destroy(&effects);
-        return code;
-    }
-
-    zego_effects_init_env(effects, width, height);
-    if (!zego_effects_is_env_inited(effects)) {
-        zego_effects_destroy(&effects);
-        return 5000108;
-    }
-
-    struct zego_effects_smooth_param smooth = { .intensity = 50 };
-    zego_effects_set_smooth_param(effects, &smooth);
-    zego_effects_enable_smooth(effects, true);
-
-    struct zego_effects_video_frame_param frame = {
-        .width = width, .height = height,
+int process_bgra_photo(zef_handle effects, unsigned char *bgra, unsigned int bytes,
+                       int width, int height,
+                       struct zego_effects_ext_process_result *result) {
+    const struct zego_effects_video_frame_param frame = {
+        .width = width,
+        .height = height,
         .format = zego_effects_video_frame_format_bgra32,
     };
-    struct zego_effects_ext_process_result result = {
-        .struct_size = sizeof(result),
-    };
-    int ret = zego_effects_ext_process_image_buffer_rgb(
-        effects, bgra, bytes, frame, &result);
-    if (ret == 0) ret = result.code;
-
-    // OUTPUT_VALID 时使用写回的画面，PASSTHROUGH 或 FAILED 时使用原帧。
-    zego_effects_uninit_env(effects);
-    zego_effects_destroy(&effects);
-    return ret;
+    result->struct_size = sizeof(*result);
+    return zego_effects_ext_process_photo_rgb(effects, bgra, bytes, frame, result);
 }
 ```
 
 #### 处理 YUV 图像
 
-使用 `zego_effects_ext_process_image_buffer_yuv`。I420／YV12 提供三个平面，NV12／NV21 提供两个平面。输入宽高为正偶数。
+视频使用 `zego_effects_ext_process_image_buffer_yuv`，单张图片使用 `zego_effects_ext_process_photo_yuv`。I420／YV12 提供三个平面，NV12／NV21 提供两个平面。输入宽高为正偶数。
 
 扩展处理函数调用成功后，结合 `code` 和 `disposition` 判断是否使用写回的输出。视频输出可能对应上一帧。
 
 ### 4. 释放资源
 
 停止输入并等待已提交的处理任务结束后，再释放处理环境及 SDK 实例。
+
+```c
+zego_effects_uninit_env(effects);
+zego_effects_destroy(&effects);
+```
+
+## 结合 Express SDK
+
+在 Express 的[自定义视频前处理](/real-time-video-windows-cpp/video/custom-video-preprocessing)中选择与 SDK 输入匹配的内存帧格式。在采集回调中处理可写缓冲区，保留对应帧的时间戳，再将图像交回 Express。使用 C 扩展接口时，请根据 `disposition` 选择处理后的画面或原图。
 
 ## 相关文档
 

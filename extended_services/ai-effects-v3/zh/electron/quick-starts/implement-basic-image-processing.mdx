@@ -2,11 +2,12 @@
 
 - - -
 
-本文介绍如何集成 ZegoEffects SDK，并通过同一进程中的 ZEGO Express SDK 原生插件处理图像。
+ZegoEffects SDK 通过同一进程中的 ZEGO Express SDK 原生插件处理图像。本地图片和视频也可通过 Express 自定义采集进行美颜预览，无需 RTC 推流。
 
 ## 前提条件
 
 - Windows x64 或 macOS（Apple Silicon、Intel），应用进程架构与 SDK 原生模块一致。
+- ZegoEffects SDK npm 包要求 Node.js 18 或以上版本。运行交付 Demo 或本页示例工程需要 Node.js 22.12 或以上版本。
 - 交付 Demo 的配置使用 Electron 44.9.3 和 ZEGO Express Electron SDK 3.25.0-51516.1302。
 - 已获取 AI 美颜授权，详情见 [在线鉴权](./online-authentication.mdx)。
 
@@ -16,9 +17,19 @@
 
 <Accordion title="如果已创建项目，可略过此步。" defaultOpen="false">
 
-在开发目录初始化 npm 项目，安装与目标环境匹配的 Electron 和 ZEGO Express Electron SDK。将应用入口设置为项目的 Electron 主进程脚本。
+在开发目录初始化 npm 项目，安装与目标环境匹配的 Electron。将应用入口设置为项目的 Electron 主进程脚本。
 
 </Accordion>
+
+### 集成 Express SDK
+
+请单独安装 [ZEGO Express Electron SDK](/real-time-video-electron-js/quick-start/integrating-sdk)。如需复现交付 Demo，安装其使用的版本。
+
+```bash
+npm install zego-express-engine-electron@3.25.0-51516.1302
+```
+
+按[创建引擎](/real-time-video-electron-js/quick-start/implementing-video-call#createEngine)完成初始化。以下示例中的 `rtc` 为已经创建的 Express 引擎。
 
 ### 导入 SDK
 
@@ -55,6 +66,8 @@ console.log(ZegoEffects.getVersion());
 
 ### 配置打包
 
+含 ZegoEffects SDK 的依赖安装和打包步骤应在 Windows x64 或对应的 macOS（x64／arm64）环境执行。使用 CI 时，为这些步骤选择相应的 Windows 或 macOS runner。
+
 使用 asar 打包时，将 `node_modules/zego-effects-sdk/prebuilds/**/*` 加入 `asarUnpack`，并保留包内 `runtime-manifest.json`。验证实际打包后应用的 SDK 版本和插件回调。
 
 ## 导入资源和模型
@@ -73,14 +86,14 @@ console.log(ZegoEffects.getVersion());
 </Note>
 
 </Step>
-<Step title="指定路径">
+<Step title="选择内置效果或准备背景文件">
 
-使用自定义滤镜、美妆或替换背景时，准备完整素材并指定路径。把素材置于 asar 外的真实目录。调用 `setExtendedOptions` 时传入文件的绝对路径和完整的资源选项。
+使用 SDK 提供的枚举选择内置滤镜和美妆。替换背景时提供应用可读取的本地文件绝对路径。
 
 </Step>
 <Step title="加载资源和模型">
 
-默认资源随 SDK 初始化。自定义素材按 [滤镜](../guides/filters.mdx)、[美妆](../guides/makeups.mdx) 和 [背景分割](../guides/background-segmentation.mdx) 中的步骤加载。
+默认资源随 SDK 初始化。滤镜、美妆和背景的设置分别见[滤镜](../guides/filters.mdx)、[美妆](../guides/makeups.mdx)和[背景分割](../guides/background-segmentation.mdx)。
 
 </Step>
 </Steps>
@@ -93,27 +106,79 @@ console.log(ZegoEffects.getVersion());
 | 人脸检测及关键点模型 | 人脸检测、美型和美妆定位 | SDK 内置 |
 | 人像分割模型 | 人物与背景分离 | SDK 内置 |
 | 肤色预设 | 肤色调整 | SDK 内置，按预设标识选择 |
-| 滤镜、美妆及背景素材 | 自定义效果 | 应用按功能传入素材路径 |
+| 滤镜、美妆 | 调色和上妆 | SDK 内置，按枚举选款 |
+| 自定义背景 | 背景替换 | 应用传入文件绝对路径 |
 
 ## 运行示例源码
 
-准备 Node.js 22.12 或以上版本。在自己的 Electron 工程中按本页步骤安装 SDK，并将下方的 [实现步骤](#实现步骤) 中的示例接入持有 Express 引擎的进程。准备 Express RTC 项目配置和美颜授权，然后运行应用并开启摄像头预览。开启磨皮并比较效果，在打包后的应用中确认原生插件可以加载、处理首帧并正常退出。
+准备 Node.js 22.12 或以上版本。在自己的 Electron 工程中按本页步骤安装 SDK，并将下方的 [实现步骤](#使用步骤) 中的示例接入持有 Express 引擎的进程。准备 Express RTC 项目配置和美颜授权，然后运行应用并开启摄像头预览。开启磨皮并比较效果，在打包后的应用中确认原生插件可以加载、处理首帧并正常退出。
 
 如需直接体验预览和美颜效果，请参见 [下载 SDK 和 Demo](../downloads.mdx#获取体验-demo)。
 
-## 实现步骤
+<a id="实现步骤"></a>
+
+## 使用步骤
+
+### API 调用时序
+
+下面以摄像头预览为例。创建 Promise 成功表示实例已交付，鉴权错误通过实例的 `error` 事件通知。SDK 和 Express 引擎在同一进程运行。
+
+```mermaid
+sequenceDiagram
+    participant App as Electron 应用
+    participant SDK as ZegoEffects SDK
+    participant RTC as ZEGO Express SDK
+    App->>SDK: await ZegoEffects.create
+    SDK-->>App: Promise 交付实例，后台进行在线鉴权
+    App->>SDK: on('error', listener)
+    App->>SDK: await initEnv(width, height)
+    App->>SDK: setSmooth / enableSmooth
+    App->>RTC: enableCustomVideoProcessing
+    App->>SDK: getEffectsPlugin
+    SDK-->>App: 返回原生插件句柄
+    App->>RTC: registerCustomVideoProcessPlugin
+    loop 逐帧处理
+        RTC->>SDK: 将采集帧交给原生插件
+        SDK-->>RTC: 交回供预览或推流的帧
+    end
+    App->>RTC: 停止输入并注销插件
+    App->>SDK: await unInitEnv
+    App->>SDK: await destroy
+```
 
 ### 1. 创建 Effects 对象
 
-调用 `ZegoEffects.create`，等待鉴权成功后再使用实例。详情见 [在线鉴权](./online-authentication.mdx)。
+<Steps>
+<Step title="创建实例">
+
+在持有 Express 引擎的进程调用 [create](../client-sdk/api-reference/class.mdx#create)，传入 AppID、AppSign 和可写的私有缓存路径。等待 Promise 返回实例。详见[在线鉴权](./online-authentication.mdx)。
+
+</Step>
+<Step title="监听错误">
+
+取得实例后立即调用 `on('error', listener)`。创建失败由 Promise 拒绝报告，后台鉴权失败由错误事件报告。
+
+</Step>
+</Steps>
 
 ### 2. 初始化 Effects 对象
 
-使用实际输入宽高调用 `initEnv`，并在环境就绪后开启所需效果。更多参数见 [美颜](../guides/face-beautification.mdx)。
+<Steps>
+<Step title="初始化处理环境">
+
+用实际采集宽高调用 [initEnv](../client-sdk/api-reference/class.mdx#initenv)，等待初始化完成。
+
+</Step>
+<Step title="开启所需效果">
+
+例如，调用 [setSmooth](../client-sdk/api-reference/class.mdx#setsmooth) 将磨皮强度设为 50，再调用 [enableSmooth](../client-sdk/api-reference/class.mdx#enablesmooth) 开启磨皮。其他效果见[美颜](../guides/face-beautification.mdx)、[美型](../guides/shape-retouch.mdx)和[背景分割](../guides/background-segmentation.mdx)。
+
+</Step>
+</Steps>
 
 ### 3. 处理图像
 
-在与美颜实例相同的进程中启用 Express 自定义视频处理，注册 `getEffectsPlugin()` 返回的插件，再启动预览或推流。
+在与美颜实例相同的进程中启用 Express 自定义视频处理，并注册 `getEffectsPlugin()` 返回的插件。以下示例接管一个尚未启用自定义视频处理的通道。完成注册后，再启动该通道的预览或推流。
 
 ```js
 const { ZegoEffects } = require('zego-effects-sdk');
@@ -122,37 +187,63 @@ const { ZegoEffects } = require('zego-effects-sdk');
 async function attachEffects(rtc, auth, width, height) {
   const channel = 0;
   const effects = await ZegoEffects.create({ auth });
-  let registered = false;
+  effects.on('error', ({ code, operation }) => {
+    console.warn('Effects SDK error', code, operation);
+  });
+  let initialized = false;
+  let processingRequested = false;
+  let registrationAttempted = false;
+
+  async function detachEffects() {
+    if (registrationAttempted) {
+      rtc.registerCustomVideoProcessPlugin(0, channel);
+      registrationAttempted = false;
+    }
+    if (processingRequested) {
+      rtc.enableCustomVideoProcessing(false, channel);
+      processingRequested = false;
+    }
+    try {
+      if (initialized) {
+        await effects.unInitEnv();
+        initialized = false;
+      }
+    } finally {
+      await effects.destroy();
+    }
+  }
+
   try {
     await effects.initEnv(width, height);
+    initialized = true;
     effects.setSmooth({ intensity: 50 });
     effects.enableSmooth(true);
+    const plugin = effects.getEffectsPlugin();
+    processingRequested = true;
     rtc.enableCustomVideoProcessing(true, channel);
-    rtc.registerCustomVideoProcessPlugin(effects.getEffectsPlugin(), channel);
-    registered = true;
+    registrationAttempted = true;
+    rtc.registerCustomVideoProcessPlugin(plugin, channel);
   } catch (error) {
-    if (registered) rtc.registerCustomVideoProcessPlugin(0, channel);
-    await effects.destroy();
+    try {
+      await detachEffects();
+    } catch (cleanupError) {
+      throw new AggregateError([error, cleanupError], 'Failed to attach and clean up Effects');
+    }
     throw error;
   }
 
-  // 开始摄像头预览后，原生插件处理视频帧。
-  // 业务停止预览、推流及对应视频输入后调用返回的函数。
-  return async function detachEffects() {
-    rtc.registerCustomVideoProcessPlugin(0, channel);
-    await effects.unInitEnv();
-    await effects.destroy();
-  };
+  // 停止预览、推流及对应视频输入后，调用返回的函数。
+  return detachEffects;
 }
 ```
 
 ### 4. 释放资源
 
-停止预览、推流和对应的视频输入，等待已提交的处理结束。注销所属通道的插件后，依次等待 `unInitEnv` 和 `destroy` 完成。
+停止预览、推流和对应的视频输入，等待已提交的处理结束后调用示例返回的 `detachEffects`。注销插件并关闭本次开启的自定义视频处理后，依次等待 `unInitEnv` 和 `destroy` 完成。如果插件注销或通道恢复失败，请保持通道停止，排查 Express 错误后再重新接入。
 
 ## RTC 接入实践
 
-在与 Express 引擎相同的进程注册 `getEffectsPlugin()`，并在开始预览或推流前启用自定义视频处理。尺寸变化时暂停美颜处理并按新的实际输入尺寸重新初始化。
+在与 Express 引擎相同的进程注册 `getEffectsPlugin()`，并在开始预览或推流前启用自定义视频处理。尺寸变化时暂停提交视频帧，先等待 `unInitEnv` 完成，再按新的实际输入尺寸调用 `initEnv`，最后恢复帧输入。
 
 外部图片或播放器使用 `createImageSource` 或 `createMediaPlayerSource` 准备原生采集源，使用 `getProcessedCapturePlugin` 配合 Express 的自定义采集。停止时先注销采集插件，再调用 `detachCaptureSource` 并销毁采集源与效果实例。关闭应用前等待资源释放。
 

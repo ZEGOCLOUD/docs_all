@@ -1,54 +1,26 @@
 # 在线鉴权
 
-- - -
-
-## 功能概述
-
-ZegoEffects SDK 通过 AppID 和 AppSign 启动在线鉴权，由 SDK 获取并缓存 License。
-
-鉴权文件 License 绑定平台、版本、功能及有效期，SDK 还会校验应用的 Bundle ID。
-
-**鉴权实现原理**
-
-1. 应用向 SDK 提供项目授权信息，SDK 根据平台生成授权请求。
-2. ZEGO 鉴权服务验证项目配置并下发 License。SDK 校验并缓存 License，按授权状态处理后续续期。
-3. 应用在首次鉴权成功后初始化处理环境。
-
-<Warning title="注意">
-AppSign、授权信息和许可证内容应通过受控渠道提供，避免泄露引发安全风险。
-</Warning>
+ZegoEffects SDK 使用 AppID 和 AppSign 进行在线鉴权，自动获取、校验和缓存 License，并处理续期。
 
 ## 前提条件
 
-先在 [ZEGO 控制台](https://console.zego.im) 创建项目，并联系 ZEGO 开通 ZegoEffects 服务，获取 AppID 和对应的 AppSign。
+在 [ZEGO 控制台](https://console.zego.im) 创建项目，联系 ZEGO 开通 AI 美颜服务，获取对应的 AppID 和 AppSign。请通过受控渠道提供 AppSign，避免写入日志或提交到版本库。
 
-## 实现在线鉴权
 
-### 1. 提供授权参数
+## 创建实例并监听错误
 
-将 AppID、AppSign 及平台所需配置传入在线创建入口。
+在后台线程调用 `create:appSign:`，并注册遵循 `ZegoEffectsEventHandler` 协议的代理。应用须持有代理，SDK 使用弱引用。鉴权错误通过 `effects:errorCode:desc:` 在主队列交付，早于代理注册的首次鉴权错误可在注册后补发。应用的 Bundle ID 须与授权配置一致。
 
 ```objc
-[ZegoEffects create:appID appSign:appSign
-         completion:^(ZegoEffects *effects, NSInteger errorCode) {
-    // 主队列通知一次。成功时持有 effects，再投递处理任务。
-}];
+ZegoEffects *effects = [ZegoEffects create:appID appSign:appSign];
+if (effects == nil) {
+    return;
+}
+[effects setEventHandler:handler];
 ```
 
-完成 Block 在主队列交付一次。成功时实例有效，失败时实例为 `nil`。无 Block 的重载可以先返回实例，使用 `observeInitialAuth:` 或 `authStatus` 查询首次结果。
+## 后续步骤
 
-### 2. 取得鉴权结果
+取得实例并注册错误回调后，在业务处理线程继续[实现图像处理](./implement-basic-image-processing.mdx)。同一项目和应用身份已有有效授权缓存时，SDK 可复用缓存继续处理。
 
-SDK 完成首次鉴权后返回状态。返回成功后可继续初始化。网络或授权异常时，请参见 [常见错误码](../error-codes.mdx)。
-
-<Note title="说明">
-应用也可以使用单独取得的许可证。通过 `setLicense:` 验证许可证内容。SDK 使用宿主 Bundle ID 进行校验。
-</Note>
-
-### 3. 初始化 Effects 对象
-
-在成功的结果通知后，于业务处理线程初始化并提交图像。在销毁实例或更换处理环境前，先停止输入并等待已提交的处理任务结束。
-
-## 相关文档
-
-[实现图像处理 - 单独使用](./implement-basic-image-processing.mdx)
+首次在线鉴权等待期间可提交帧。最终失败或超时后，SDK 通过错误代理通知应用并透传原帧。应用可继续显示原画面，并按[常见错误码](../error-codes.mdx)检查授权配置或网络。
