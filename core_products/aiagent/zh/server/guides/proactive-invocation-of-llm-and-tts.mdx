@@ -7,13 +7,14 @@ date: "2026-08-04"
 
 AI Agent 主动说话的方式:
 
-- 主动调用 LLM。本质上是模拟用户发起一条消息,从而实现基于上下文的智能体主动文字和语音输出。
-- 主动调用 TTS。直接让智能体用语音说一段文本内容,通常是固定模式话术,例如"你好呀,欢迎使用 ZEGO AI Agent 服务"。
+- 主动调用 LLM（[SendAgentInstanceLLM](./../api-reference/agent-instance-control/send-agent-instance-llm.mdx)）。本质上是模拟用户发起一条消息,从而实现基于上下文的智能体主动文字和语音输出。除文本外,还支持传入图片等多模态内容。
+- 主动调用 TTS（[SendAgentInstanceTTS](./../api-reference/agent-instance-control/send-agent-instance-tts.mdx)）。直接让智能体用语音说一段文本内容,通常是固定模式话术,例如"你好呀,欢迎使用 ZEGO AI Agent 服务"。
+- 主动播报音频（[SendAgentInstanceAudio](./../api-reference/agent-instance-control/send-agent-instance-audio.mdx)）。提交音频文件 URL,驱动智能体直接播报音频。通常用于业务已经完成音频生成、需要主动播报的场景。
 
 AI智能体说话时,可以设置优先级,从而实现不同的效果,通过设置两个参数(非必填)
 
 - Priority(High、Medium、Low)。
-- SamePriorityOption(ClearAndInterupt、Enqueue)。
+- SamePriorityOption(ClearAndInterrupt、Enqueue)。
 
 <Frame width="auto" height="auto" caption="">
   <img src="https://doc-media.zego.im/core_products/aiagent/zh/server/guides/ai-server.png"/>
@@ -24,7 +25,7 @@ AI智能体说话时,可以设置优先级,从而实现不同的效果,通过设
 
 ## 使用方式
 
-[主动调用 LLM](#call-llm)和[主动调用 TTS](#call-tts)章节的说明包含所有相关参数,但是示例代码仅演示必选参数使用方式。
+[主动调用 LLM](#call-llm)、[主动调用 TTS](#call-tts)和[主动播报音频](#call-audio)章节的说明包含所有相关参数,但是示例代码仅演示必选参数使用方式。
 
 ### 主动调用 LLM <a id="call-llm" />
 
@@ -34,28 +35,56 @@ AI智能体说话时,可以设置优先级,从而实现不同的效果,通过设
 
 - 放在最前面的是 `SystemPrompt` ,本次对话的临时智能体系统提示词。
 - 放在中间的是之前的对话记录,使用的对话记录数量由 `WindowSize` 决定。
-- 放在最后的部分是本接口中设置的 `Text`。
+- 放在最后的部分是本接口中设置的 `Text` 或 `Content`。
 
-调用本接口传入的文本信息不会记录在会话历史消息中,也不会通过 RTC 房间消息下发。但 LLM 生成的回复会被记录在会话历史消息中并且会通过 RTC 房间消息下发。
+调用本接口传入的文本或图片信息不会记录在会话历史消息中,也不会通过 RTC 房间消息下发。但 LLM 生成的回复会被记录在会话历史消息中并且会通过 RTC 房间消息下发。
 
 接口参数如下:
 
 | 参数            | 类型   | 是否必选 | 描述                                                                                                                                                                                                                                          |
 | --------------- | ------ | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | AgentInstanceId | String | 是       | 智能体实例的唯一标识,通过 [创建智能体实例](./../api-reference/agent-instance-management/create-agent-instance.mdx) 接口的响应参数获取。                                                                                                               |
-| Text            | String | 是       | 发送给 LLM 服务的文本内容。                                                                                                                                                                                                                   |
+| Text            | String | 否       | 发送给 LLM 服务的文本内容。`Text` 与 `Content` 必选其一填写。                                                                                                                                                                                 |
+| Content         | Array of Object | 否 | 发送给 LLM 的内容列表,可包含文本和图片,每次可传 1～10 项,其中图片最多 3 张。支持仅传图片,要求所使用的 LLM 支持图片输入。传入图片时,LLM 使用本次请求中的图片,服务端不会为该请求主动抓取实时视频帧。填写 `Content` 后,`Text` 将被忽略。参数说明见下方 Content 表格。 |
 | SystemPrompt    | String | 否       | 本次对话的临时智能体系统提示词。如果不填则使用[注册智能体](./../api-reference/agent-configuration-management/register-agent.mdx)或者[创建智能体实例](./../api-reference/agent-instance-management/create-agent-instance.mdx)时的 LLM 参数中的 `SystemPrompt`。 |
 | AddQuestionToHistory | Boolean | 否 | 是否把问题加入到上下文。默认值为 `false`。 |
-| AddAnswerToHistory | Boolean | 否 | 是否把答案加入到上下文。默认值为 `false`。 |
+| AddAnswerToHistory | Boolean | 否 | 是否把答案加入到上下文。默认值为 `true`。 |
 | Priority         | String | 否       | 任务优先级,默认为 `Medium`。<br/>可选值:<br/>1. `Low`:低优先级<br/>2. `Medium`:中等优先级<br/>3. `High`:高优先级 |
 | SamePriorityOption | String | 否     | 相同优先级时的打断策略,默认为 `ClearAndInterrupt`。<br/>可选值:<br/>- `ClearAndInterrupt`:清空并打断<br/>- `Enqueue`:排队等待,队列最大数量为 5 |
 
+`Content` 列表中的每一项参数如下:
 
-请求示例如下:
+| 参数 | 类型 | 是否必选 | 描述 |
+| --- | --- | --- | --- |
+| Type | String | 是 | 内容类型:<br/>- `Text`:文本内容<br/>- `ImageUrl`:图片地址 |
+| Text | String | 是 | 文本内容或图片地址。图片 URL 仅支持 HTTP(S),最长 2048 字节。仅传入有效图片时也会发起 LLM 请求,是否将问题写入会话历史由 `AddQuestionToHistory` 控制。 |
+
+<Note title="说明">
+通过 `Content` 传入图片时,服务端不会校验创建智能体实例时的 `InputModalityConfig.Modality` 是否包含 `Image`;请确保所使用的 LLM 支持图片输入。`InputModalityConfig` 用于配置视频流抽帧,`SendAgentInstanceLLM` 的 `Content` 传图不依赖该配置。
+</Note>
+
+仅传入文本的请求示例如下:
 ```json
 {
     "AgentInstanceId": "1907755175297171456",
     "Text": "今天天气怎么样?"
+}
+```
+
+同时传入文本和图片的请求示例如下:
+```json
+{
+    "AgentInstanceId": "1907755175297171456",
+    "Content": [
+        {
+            "Type": "Text",
+            "Text": "请描述这张图片。"
+        },
+        {
+            "Type": "ImageUrl",
+            "Text": "https://example.com/image.jpg"
+        }
+    ]
 }
 ```
 
@@ -81,6 +110,31 @@ AI智能体说话时,可以设置优先级,从而实现不同的效果,通过设
 {
     "AgentInstanceId": "1907780504753553408",
     "Text": "你好呀,欢迎使用 ZEGO AI Agent 服务。"
+}
+```
+
+### 主动播报音频 <a id="call-audio" />
+
+您可以调用 [SendAgentInstanceAudio](./../api-reference/agent-instance-control/send-agent-instance-audio.mdx) 接口,提交音频文件 URL,驱动智能体直接播报音频。通常用于业务已经完成音频生成、需要主动播报的场景。
+
+调用本接口时,若智能体正在说话,默认会根据 `SamePriorityOption` 清空并打断,或排队等待。音频不会写入会话消息历史,也不会作为下一轮 LLM 的上下文输入。
+
+接口参数如下:
+
+| 参数-20% | 类型-10% | 是否必选-10% | 描述-60% |
+| --- | --- | --- | --- |
+| AgentInstanceId | String | 是 | 智能体实例的唯一标识,通过 [创建智能体实例](./../api-reference/agent-instance-management/create-agent-instance.mdx) 接口的响应参数获取。 |
+| AudioUrl | String | 是 | 音频文件 URL,仅支持 `http` / `https`,仅支持 WAV。<br/>支持非压缩 WAV,编码为 8、16、24 或 32 位整数 PCM,或 32 位 IEEE 浮点;支持 8000、16000、24000、32000、44100、48000 Hz,单声道或双声道。<br/>URL 预检要求响应的 MIME 类型为 `audio/wav` 或 `audio/x-wav`,并能从 `Content-Length` 或 `Content-Range` 确定文件总大小。文件大小须大于 0,默认上限为 10 MiB。 |
+| Priority | String | 否 | 任务优先级,默认为 `Medium`。<br/>可选值:<br/>1. `Low`:低优先级<br/>2. `Medium`:中等优先级<br/>3. `High`:高优先级 |
+| SamePriorityOption | String | 否 | 相同优先级时的打断策略,默认为 `ClearAndInterrupt`。<br/>可选值:<br/>- `ClearAndInterrupt`:清空并打断<br/>- `Enqueue`:排队等待,队列最大数量为 5 |
+
+请求示例如下:
+```json
+{
+    "AgentInstanceId": "1907780504753553408",
+    "AudioUrl": "https://example.com/audio/welcome.wav",
+    "Priority": "Medium",
+    "SamePriorityOption": "ClearAndInterrupt"
 }
 ```
 
@@ -277,11 +331,36 @@ ZegoExpressEngine.onPlayerStateUpdate = (String streamID, ZegoPlayerState state,
 }
 ```
 
+### 场景5:通过主动播报音频,连续多次驱动数字人实例播报
+
+希望向播报数字人实例连续推送多段音频文件进行播报,且当前音频播报完成后再播报下一段。
+
+此时通过 `SendAgentInstanceAudio` 提交音频文件 URL,并额外配置:
+- Priority=Medium
+- SamePriorityOption=Enqueue
+
+请求示例如下:
+```json
+{
+    "AgentInstanceId": "1907755175297171456",
+    "AudioUrl": "https://example.com/audio/welcome.wav",
+    "Priority": "Medium",
+    "SamePriorityOption": "Enqueue"
+}
+```
+
+按需重复调用本接口提交多段音频,即可在当前音频播报结束后依次播报。
+
 ## 更多
 
 ### 通过 Express SDK 使用
 
 上述主动调用 LLM、主动调用 TTS 以及打断智能体的能力，也可以通过客户端 **ZEGO Express SDK** 发送房间信令实现相同效果，无需服务端接口调用。
 
-详情请查看客户端文档[智能体自定义控制](/aiagent-android/guides/agent-custom-control)。
+详情请查看各端客户端文档：
+- [Android - 智能体自定义控制](/aiagent-android/guides/agent-custom-control)
+- [iOS - 智能体自定义控制](/aiagent-ios/guides/agent-custom-control)
+- [Web - 智能体自定义控制](/aiagent-web/guides/agent-custom-control)
+- [Flutter - 智能体自定义控制](/aiagent-flutter/guides/agent-custom-control)
+- [小程序 - 智能体自定义控制](/aiagent-mini-program/guides/agent-custom-control)
 
