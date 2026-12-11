@@ -1,76 +1,20 @@
-# iOS 3.0 版本升级指南
+# 升级指南 - 3.0 版本
 
-本文介绍如何将 iOS Objective-C 集成从 ZegoEffects SDK 2.2.9 升级到 3.0。
+---
+
+本文介绍如何将 iOS Objective-C 项目使用的 ZegoEffects SDK 从 2.2.9 升级到 3.0。
 
 <Note title="升级范围">
 3.0 包含不兼容变更。旧版鉴权取证、资源注册和纹理处理入口已调整，升级后需重新编译并回归视频与静态图链路。
 </Note>
 
-## 1. 版本概览
+请按 [集成 SDK](../quick-starts/implement-basic-image-processing.mdx#集成-sdk) 替换旧版 SDK 并更新项目配置。
 
-### 升级跨度
-
-- 起点：iOS Objective-C SDK 2.2.9；目标：3.0。
-- 方式：替换 `ZegoEffects.xcframework`。
-
-### 主要变化
-
-- 默认模型、效果资源和着色器内置于动态框架。
-- 在线鉴权改由 SDK 使用 AppID 和 AppSign 自动取证、缓存和续期。
-- 创建接口改为 `create:appSign:`，错误统一通过事件代理接收。
-- 滤镜、美妆由素材路径改为内置款式枚举。
-- 新增 `processImageBufferSync:`，用于单张图片或要求当前帧同步返回的场景。
-- 旧纹理处理入口改为传入可读写像素缓冲区。
-
-### 影响面
-
-涉及框架嵌入与签名、启动、鉴权、视频帧和静态图处理。使用纹理、旧资源目录或旧鉴权服务器的应用需重点迁移。
-
-## 2. 升级前准备
-
-### 系统与工具链
-
-| 项目 | 要求 |
-| --- | --- |
-| 最低系统 | iOS 13.0 |
-| 设备 | 支持音视频功能的 iOS 真机 |
-| 编译环境 | 支持目标 iOS SDK 的 Xcode |
-| 框架 | `ZegoEffects.xcframework` |
-
-### 备份与回滚
-
-备份 Xcode 工程、签名配置和旧框架，保留 2.2.9 交付包与回滚 Tag。
-
-### 应用身份与授权
-
-- 在 [ZEGO 控制台](https://console.zego.im) 开通 AI 美颜服务。
-- 确认 Bundle ID 与授权配置一致。
-- AppID 和 AppSign 通过受控渠道获取，避免提交到版本库。
-- 在 `Info.plist` 保留 `Privacy - Camera Usage Description` 并处理相机权限。
-
-## 3. 依赖与产物变更
-
-### 交付物
-
-iOS SDK 为 `SDK/ZegoEffects.xcframework`，包含真机与模拟器切片，默认资源封装在动态框架内。
-
-### 集成与签名
-
-1. 删除工程中的旧版 SDK 引用。
-2. 通过 “File > Add Files to ...” 添加 `ZegoEffects.xcframework`。
-3. 在 “TARGETS > General > Frameworks, Libraries, and Embedded Content” 中将 Embed 设置为 **Embed & Sign**。
-
-缺少 Embed & Sign 会出现 dyld 加载失败或签名错误。
-
-### 打包与分发
-
-删除旧版独立模型、素材和着色器目录，Archive 前确认签名一致。
-
-## 4. 在线鉴权迁移
+## 在线鉴权迁移
 
 ### 新旧入口对照
 
-| 项目 | 2.2.9 | 3.0 |
+| 项目 | 2.x | 3.0 |
 | --- | --- | --- |
 | 创建实例 | `create:appSign:callback:` | [create:appSign:](../client-sdk/api-reference/class.mdx#createappsign) |
 | 授权信息 | `getAuthInfo:` | SDK 自动取证 |
@@ -99,9 +43,7 @@ if (effects == nil) {
 
 鉴权等待期间可继续提交帧。最终失败或超时后 SDK 通过代理通知并透传原帧，应用保持原画面并按[常见错误码](../error-codes.mdx)排查。
 
-## 5. API 变更对照
-
-### 接口变更项
+## 接口变更
 
 #### 创建接口
 
@@ -131,7 +73,7 @@ if (effects == nil) {
 
 `setFilter:`、`setMakeup:` 及各单项妆效的素材路径参数改为内置款式枚举，强度与开关接口不变。
 
-## 6. 资源与模型变更
+## 资源与模型变更
 
 ### 默认资源内置
 
@@ -154,7 +96,7 @@ param.intensity = 50;
 
 背景替换仍可使用本地文件绝对路径或像素缓冲区。
 
-## 7. 帧处理与效果变更
+## 帧处理与效果变更
 
 ### CVPixelBuffer 视频帧
 
@@ -176,7 +118,7 @@ param.intensity = 50;
 
 处理任务投递到另一队列时，必须持有 `CVPixelBufferRef` 直至处理和提交完成，避免提前回收导致花屏或崩溃。
 
-## 8. 功能下线与行为变更
+## 功能下线与行为变更
 
 | 项目 | 变更 |
 | --- | --- |
@@ -187,46 +129,28 @@ param.intensity = 50;
 | 视频配对 | 写回画面可能来自上一帧 |
 | 清晰度、挂件 | 3.0 暂不提供，删除相关调用 |
 
-## 9. 升级步骤
+## 常见问题
 
-1. 备份工程、签名配置和 2.2.9 交付包，创建升级分支。
-2. 移除旧 SDK，添加 `ZegoEffects.xcframework` 并设置 **Embed & Sign**。
-3. 删除旧资源目录及 `setResources:`、`setModels:` 调用。
-4. 改为 `create:appSign:`，删除 `getAuthInfo:` 和 `setLicense:` 流程。
-5. 注册并强引用 `ZegoEffectsEventHandler`，处理 `effects:errorCode:desc:`。
-6. 将滤镜、美妆素材路径改为枚举选款。
-7. 把旧纹理处理改为 BGRA、RGBA 或 NV12 像素缓冲区。
-8. 单张图片改用 `processImageBufferSync:`，检查视频配对延迟。
-9. 确认 Bundle ID、相机权限和后台串行队列。
-10. 使用真机 Release 构建完成[验证清单](#10-验证清单)。
-
-## 10. 验证清单
-
-| 检查项 | 预期结果 |
-| --- | --- |
-| 框架装载 | 启动无 dyld 或签名错误，`create` 返回实例 |
-| 在线鉴权 | 无 5100001～5100006，Bundle ID 校验通过 |
-| 首帧 | 等待期间原帧可显示，成功后效果生效 |
-| 视频处理 | `processImageBuffer:` 写回正确，配对延迟符合预期 |
-| 静态图 | `processImageBufferSync:` 输出正确 |
-| 效果切换 | 滤镜、美妆、美颜可切换并清除 |
-| 缓冲区生命周期 | 跨队列处理无花屏、崩溃 |
-| 资源释放 | `uninitEnv`、`destroy` 后无崩溃和泄漏 |
-
-## 11. 常见问题
-
-### 鉴权失败怎么办？
+<Accordion title="鉴权失败怎么办？" defaultOpen="false">
 
 检查 AppID、AppSign、Bundle ID 和网络。5100005 为 Bundle ID 与授权不匹配，5100002 为网络异常，5100001 为鉴权参数错误。详见[在线鉴权](../quick-starts/online-authentication.mdx)。
 
-### 创建成功但没有效果？
+</Accordion>
+
+<Accordion title="创建成功但没有效果？" defaultOpen="false">
 
 首次鉴权未完成时 SDK 透传原帧。确认已注册代理、`initEnv:` 宽高正确、效果已开启且强度大于 0，并检查错误回调。
 
-### 视频为什么晚一帧？
+</Accordion>
+
+<Accordion title="视频为什么晚一帧？" defaultOpen="false">
 
 开启视频配对后，写回画面可能来自上一帧。需要当前帧同步结果时使用 `processImageBufferSync:`。
 
-### 可以继续使用纹理输入吗？
+</Accordion>
+
+<Accordion title="可以继续使用纹理输入吗？" defaultOpen="false">
 
 可以，但需先把纹理转换为 BGRA、RGBA 或 NV12 像素缓冲区。
+
+</Accordion>

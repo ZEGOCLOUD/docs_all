@@ -1,64 +1,16 @@
-# macOS 3.0 版本升级指南
+# 升级指南 - 3.0 版本
 
-本文介绍如何将 macOS 集成从 ZegoEffects SDK 1.4.9 升级到 3.0，覆盖旧版 Objective-C 与 C 两条接入路径。
+---
+
+本文介绍如何将 macOS C 项目使用的 ZegoEffects SDK 从 1.4.9 升级到 3.0。
 
 <Note title="升级范围">
 3.0 包含不兼容变更。旧版 License 创建、资源注册、挂件能力和部分帧处理入口已调整，升级后需重新链接并回归图像链路。
 </Note>
 
-## 1. 版本概览
+请按 [集成 SDK](../quick-starts/implement-basic-image-processing.mdx#集成-sdk) 替换旧版 SDK 并更新项目配置。
 
-### 升级跨度
-
-- 起点：macOS SDK 1.4.9。
-- 目标：macOS 原生 SDK 3.0，对外提供 C 接口。
-- 方式：更新 `SDK/include` 与 `SDK/lib`。
-
-### 主要变化
-
-- 默认模型和效果资源内置于 `libZegoEffects.dylib`。
-- 创建统一改为 `zego_effects_ext_create_online`，由 SDK 自动取证、缓存和续期。
-- 旧版 Objective-C `create:` 与 C `zego_effects_create` 均需迁移。
-- 帧处理统一为 RGB、YUV 内存帧及静态图入口，通过 `disposition` 判断输出。
-- 滤镜、美妆改为内置款式枚举；挂件能力下线。
-
-### 影响面
-
-涉及动态库链接与签名、启动、鉴权、内存帧和画面方向。Objective-C 应用需重新封装 C 接口。
-
-## 2. 升级前准备
-
-### 系统与工具链
-
-| 项目 | 要求 |
-| --- | --- |
-| 最低系统 | macOS 11.0 |
-| 架构 | Apple Silicon 或 Intel Mac |
-| 编译环境 | Xcode 或 Xcode Command Line Tools |
-| 交付物 | `SDK/include`、`SDK/lib`、`libZegoEffects.dylib` |
-
-### 应用身份与授权
-
-- 在 [ZEGO 控制台](https://console.zego.im) 开通 AI 美颜服务。
-- 准备 AppID、AppSign 和应用私有的可写缓存目录。
-- AppSign 建议由服务端保管并按需下发，避免写入源码、日志或版本库。
-- 摄像头场景在 App Sandbox 勾选 Hardware 的 Camera，并填写用途说明。
-
-## 3. 依赖与产物变更
-
-### 交付物
-
-包内提供 `SDK/include` 头文件、`SDK/lib` 动态库和 `libZegoEffects.dylib`，默认资源已封装在动态库内。
-
-### 集成与签名
-
-1. 将 `SDK/include` 加入头文件搜索路径。
-2. 使用 `SDK/lib/universal` 的通用动态库，或选择与目标架构匹配的目录。
-3. 链接 `libZegoEffects.dylib`，并将所选目录的动态库随应用分发。
-4. 库置于 `Contents/Frameworks` 时配置 `@executable_path/../Frameworks`。
-5. 按分发方式对动态库和 App 签名。
-
-## 4. 在线鉴权迁移
+## 在线鉴权迁移
 
 ### 新旧入口对照
 
@@ -108,9 +60,7 @@ zego_register_error_callback(effects, on_effects_error);
 
 鉴权等待期间可提交帧。最终失败或超时后 SDK 透传原帧，应用可保持原画面。
 
-## 5. API 变更对照
-
-### 接口变更项
+## 接口变更
 
 #### 创建接口
 
@@ -136,7 +86,7 @@ zego_register_error_callback(effects, on_effects_error);
 
 素材路径参数改为内置款式枚举，开关和强度接口不变。
 
-## 6. 资源与模型变更
+## 资源与模型变更
 
 ### 默认资源内置
 
@@ -152,7 +102,7 @@ zego_register_error_callback(effects, on_effects_error);
 
 背景替换仍可使用文件或内存图像，路径须为应用可读的绝对路径。
 
-## 7. 帧处理与效果变更
+## 帧处理与效果变更
 
 ### 像素格式
 
@@ -174,7 +124,7 @@ zego_register_error_callback(effects, on_effects_error);
 
 C 接口不携带 UIImage 或 CVPixelBuffer 的方向信息，从 Objective-C 迁移时需在传入前完成旋转或镜像，确保宽高与缓冲区布局一致。
 
-## 8. 功能下线与行为变更
+## 功能下线与行为变更
 
 | 项目 | 变更 |
 | --- | --- |
@@ -185,39 +135,16 @@ C 接口不携带 UIImage 或 CVPixelBuffer 的方向信息，从 Objective-C �
 | 帧输出 | 通过 `disposition` 判断是否使用写回结果 |
 | 视频时序 | 输出可能对应上一帧 |
 
-## 9. 升级步骤
+## 常见问题
 
-1. 备份工程、库搜索路径、签名脚本和 1.4.9 交付包。
-2. 更新 `SDK/include` 和 `SDK/lib`，重新链接 `libZegoEffects.dylib`。
-3. 配置 `@executable_path/../Frameworks` 并完成签名。
-4. 删除旧资源目录及资源注册调用。
-5. 用 `zego_effects_ext_create_online` 替换旧创建接口并填写配置。
-6. 注册 `zego_register_error_callback`，生命周期操作投递到业务线程。
-7. 视频帧迁移到 `image_buffer_rgb` 或 `image_buffer_yuv`。
-8. 静态图迁移到 `photo_rgb` 或 `photo_yuv`，按 `disposition` 取结果。
-9. 将滤镜、美妆改为枚举选款，删除挂件调用。
-10. 检查像素格式、平面长度和方向，完成[验证清单](#10-验证清单)。
-
-## 10. 验证清单
-
-| 检查项 | 预期结果 |
-| --- | --- |
-| 动态库装载 | 启动无 dyld 错误，创建返回 `0` |
-| 签名与分发 | 干净机器可加载动态库 |
-| 在线鉴权 | 无 5100001～5100006，缓存目录可写 |
-| 首帧 | 等待期间原帧可显示，成功后效果生效 |
-| RGB 视频帧 | 输出有效时写回正确 |
-| YUV 视频帧 | 平面长度正确，无 5000006 |
-| 静态图 | `photo` 接口同步输出正确 |
-| 画面方向 | 旋转、镜像与业务预期一致 |
-| 资源释放 | `uninit_env`、`destroy` 后无崩溃 |
-
-## 11. 常见问题
-
-### 创建返回非 0 怎么办？
+<Accordion title="创建返回非 0 怎么办？" defaultOpen="false">
 
 确认 `struct_size` 已赋值，`cache_dir` 为可写绝对路径，动态库与头文件版本一致，且未链接 1.4.9 旧库。
 
-### 为什么输出原帧？
+</Accordion>
+
+<Accordion title="为什么输出原帧？" defaultOpen="false">
 
 首次鉴权期间或鉴权失败后会返回 `ZEF_EXT_FRAME_PASSTHROUGH`，确认 `disposition` 后再使用写回结果。
+
+</Accordion>
