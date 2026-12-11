@@ -1,24 +1,223 @@
-# 3.0 版本升级指南
+# macOS 3.0 版本升级指南
 
-本指南适用于从 macOS 原生 SDK 1.4.9 升级到 3.0，覆盖旧版 Objective-C 和 C 接入。
+本文介绍如何将 macOS 集成从 ZegoEffects SDK 1.4.9 升级到 3.0，覆盖旧版 Objective-C 与 C 两条接入路径。
 
-## 替换 SDK 和资源
+<Note title="升级范围">
+3.0 包含不兼容变更。旧版 License 创建、资源注册、挂件能力和部分帧处理入口已调整，升级后需重新链接并回归图像链路。
+</Note>
 
-更新 `SDK/include` 和 `SDK/lib`，选择目标架构对应的动态库，检查运行搜索路径和分发签名。最低支持 macOS 11.0。默认模型、效果资源和着色器已随 SDK 交付，可移除旧版通过 `setResources:`、`zego_effects_set_resources` 或模型注册接口加载默认资源的代码。
+## 1. 版本概览
 
-## 迁移在线鉴权
+### 升级跨度
 
-将旧版 Objective-C 的 `create:` 或 C 的 `zego_effects_create` 迁移到 [zego_effects_ext_create_online](../client-sdk/api-reference/class.mdx#zego_effects_ext_create_online)。传入 AppID、AppSign 和应用私有的可写缓存路径，将 `enable_reporting` 设为 `0`。由 SDK 自动取证、缓存和续期，可移除旧版 AuthInfo 请求和 License 注入流程。
+- 起点：macOS SDK 1.4.9。
+- 目标：macOS 原生 SDK 3.0，对外提供 C 接口。
+- 方式：更新 `SDK/include` 与 `SDK/lib`。
 
-取得句柄后立即注册 `zego_register_error_callback`。收到错误后，在业务线程执行需要的生命周期操作。首次鉴权期间可提交帧，最终失败或超时后 SDK 透传原帧。
+### 主要变化
 
-## 更新帧处理和效果
+- 默认模型和效果资源内置于 `libZegoEffects.dylib`。
+- 创建统一改为 `zego_effects_ext_create_online`，由 SDK 自动取证、缓存和续期。
+- 旧版 Objective-C `create:` 与 C `zego_effects_create` 均需迁移。
+- 帧处理统一为 RGB、YUV 内存帧及静态图入口，通过 `disposition` 判断输出。
+- 滤镜、美妆改为内置款式枚举；挂件能力下线。
 
-- 旧版 Objective-C 的 `processImageBuffer:` 接收 `CVPixelBufferRef`。切换到 C 接口后，按像素格式传入可写的 RGB 缓冲区或 YUV 平面及有效长度。旧版 C 内存帧调用统一迁移到 `zego_effects_ext_process_image_buffer_rgb` 或 `zego_effects_ext_process_image_buffer_yuv`。
-- 单张图片使用 `zego_effects_ext_process_photo_rgb` 或 `zego_effects_ext_process_photo_yuv`。结合返回码和 `disposition` 选择写回的画面或原帧。
-- 将滤镜和美妆的素材路径换成内置款式枚举，继续通过对应参数接口设置强度。详见[滤镜](../guides/filters.mdx)和[美妆](../guides/makeups.mdx)。背景替换仍可使用文件或内存图像。
-- 升级到 3.0 时，请移除旧版挂件功能的相关调用。
+### 影响面
 
-## 验证升级
+涉及动态库链接与签名、启动、鉴权、内存帧和画面方向。Objective-C 应用需重新封装 C 接口。
 
-按[快速开始](../quick-starts/implement-basic-image-processing.mdx)验证 SDK 装载、在线鉴权、首帧及资源释放。从 Objective-C 迁移的应用应重点检查像素格式、平面长度和画面方向。
+## 2. 升级前准备
+
+### 系统与工具链
+
+| 项目 | 要求 |
+| --- | --- |
+| 最低系统 | macOS 11.0 |
+| 架构 | Apple Silicon 或 Intel Mac |
+| 编译环境 | Xcode 或 Xcode Command Line Tools |
+| 交付物 | `SDK/include`、`SDK/lib`、`libZegoEffects.dylib` |
+
+### 应用身份与授权
+
+- 在 [ZEGO 控制台](https://console.zego.im) 开通 AI 美颜服务。
+- 准备 AppID、AppSign 和应用私有的可写缓存目录。
+- AppSign 建议由服务端保管并按需下发，避免写入源码、日志或版本库。
+- 摄像头场景在 App Sandbox 勾选 Hardware 的 Camera，并填写用途说明。
+
+## 3. 依赖与产物变更
+
+### 交付物
+
+包内提供 `SDK/include` 头文件、`SDK/lib` 动态库和 `libZegoEffects.dylib`，默认资源已封装在动态库内。
+
+### 集成与签名
+
+1. 将 `SDK/include` 加入头文件搜索路径。
+2. 使用 `SDK/lib/universal` 的通用动态库，或选择与目标架构匹配的目录。
+3. 链接 `libZegoEffects.dylib`，并将所选目录的动态库随应用分发。
+4. 库置于 `Contents/Frameworks` 时配置 `@executable_path/../Frameworks`。
+5. 按分发方式对动态库和 App 签名。
+
+## 4. 在线鉴权迁移
+
+### 新旧入口对照
+
+| 项目 | 1.4.9 | 3.0 |
+| --- | --- | --- |
+| Objective-C 创建 | `create:` | [zego_effects_ext_create_online](../client-sdk/api-reference/class.mdx#zego_effects_ext_create_online) |
+| C 创建 | `zego_effects_create` + License | 同上 |
+| 授权信息 | 请求 AuthInfo | SDK 自动取证 |
+| License | 服务器申请后注入 | SDK 自动获取、缓存和续期 |
+| 错误通知 | 创建或 License 返回值 | `zego_register_error_callback` |
+
+### 移除 AuthInfo 与 License 流程
+
+删除 AuthInfo 请求、License 申请和注入代码，改用统一在线配置结构体：
+
+```c
+#include "zego_effects_ext.h"
+
+const struct zego_effects_ext_auth_config config = {
+    .struct_size = sizeof(config),
+    .app_id = app_id,
+    .app_sign = app_sign,
+    .cache_dir = cache_dir,
+    .enable_reporting = 0,
+};
+zef_handle effects = NULL;
+int code = zego_effects_ext_create_online(&effects, &config);
+```
+
+`cache_dir` 必须是应用私有、可写的 UTF-8 绝对路径，`bundle_id` 留空，`enable_reporting` 设为 `0`。首次在线取证最多有 40 秒的启动处理窗口。
+
+### 错误回调
+
+函数返回 `0` 后立即注册：
+
+```c
+static void on_effects_error(zef_handle effects, int code, const char *desc) {
+    fprintf(stderr, "Effects SDK error: %d\n", code);
+}
+
+zego_register_error_callback(effects, on_effects_error);
+```
+
+回调可能在工作线程或调用线程执行。涉及销毁等生命周期操作时，先投递到业务线程。首次鉴权错误可在注册后补发。
+
+### 首帧透传
+
+鉴权等待期间可提交帧。最终失败或超时后 SDK 透传原帧，应用可保持原画面。
+
+## 5. API 变更对照
+
+### 接口变更项
+
+#### 创建接口
+
+旧版 Objective-C `create:` 和 C `zego_effects_create` 均改为 [zego_effects_ext_create_online](../client-sdk/api-reference/class.mdx#zego_effects_ext_create_online)，通过配置结构体接收 AppID、AppSign 和缓存目录。
+
+#### 资源注册接口
+
+`zego_effects_set_resources`、`zego_effects_set_models` 及 Objective-C 对应接口已移除，默认资源随动态库加载。
+
+#### 视频内存帧接口
+
+旧版 C 内存帧调用迁移到 [zego_effects_ext_process_image_buffer_rgb](../client-sdk/api-reference/class.mdx#zego_effects_ext_process_image_buffer_rgb) 或 [zego_effects_ext_process_image_buffer_yuv](../client-sdk/api-reference/class.mdx#zego_effects_ext_process_image_buffer_yuv)。
+
+#### 静态图接口
+
+新增 [zego_effects_ext_process_photo_rgb](../client-sdk/api-reference/class.mdx#zego_effects_ext_process_photo_rgb) 和 [zego_effects_ext_process_photo_yuv](../client-sdk/api-reference/class.mdx#zego_effects_ext_process_photo_yuv)，同步处理单张图片。
+
+#### Objective-C 帧处理
+
+旧版 `processImageBuffer:` 接收 `CVPixelBufferRef`。迁移到 C 接口后，按像素格式拆分为 RGB 缓冲区或 YUV 平面及有效长度。
+
+#### 滤镜与美妆接口
+
+素材路径参数改为内置款式枚举，开关和强度接口不变。
+
+## 6. 资源与模型变更
+
+### 默认资源内置
+
+默认模型和效果资源内置于 `libZegoEffects.dylib`，初始化时自动加载，无需放入 App Bundle。
+
+### 移除 setResources 与 setModels
+
+删除 `zego_effects_set_resources`、`zego_effects_set_models`、Objective-C 对应接口及路径拷贝代码。保留调用不会生效，还可能因路径失效产生 5000008。
+
+### 滤镜与美妆枚举选款
+
+内置滤镜包括奶油、粉白、清新、秋日、冷调、夜色、胶片、日落、温馨和甜美等；美妆包括眼线、眼影、眼睫毛、腮红、口红、美瞳和风格妆。使用 `None` 枚举清除选款。详见[滤镜](../guides/filters.mdx)和[美妆](../guides/makeups.mdx)。
+
+背景替换仍可使用文件或内存图像，路径须为应用可读的绝对路径。
+
+## 7. 帧处理与效果变更
+
+### 像素格式
+
+支持 BGRA32、RGBA32、I420、YV12、NV12 和 NV21。I420、YV12 使用三个平面，NV12、NV21 使用两个平面，输入宽高必须为正偶数。
+
+### 平面长度
+
+传入紧密排列的可写平面缓冲区和各平面有效字节数。长度不足会导致 5000006，长度过大可能读到无效数据。
+
+### disposition
+
+仅在 `result.code` 为 `0` 且 `result.disposition` 为 `ZEF_EXT_FRAME_OUTPUT_VALID` 时使用写回结果。`ZEF_EXT_FRAME_PASSTHROUGH` 表示使用原帧，`ZEF_EXT_FRAME_FAILED` 表示本帧失败。
+
+### 视频与静态图
+
+视频使用 `image_buffer_rgb` 或 `image_buffer_yuv`，输出可能对应上一帧。单张图片使用 `photo_rgb` 或 `photo_yuv`，同步返回当前结果。
+
+### 画面方向
+
+C 接口不携带 UIImage 或 CVPixelBuffer 的方向信息，从 Objective-C 迁移时需在传入前完成旋转或镜像，确保宽高与缓冲区布局一致。
+
+## 8. 功能下线与行为变更
+
+| 项目 | 变更 |
+| --- | --- |
+| 挂件 | 3.0 下线，删除 `zego_effects_set_pendant` 及相关资源 |
+| 资源注册 | 默认资源内置，移除注册接口 |
+| 鉴权 | AuthInfo 与 License 注入流程移除 |
+| Objective-C 接口 | 对外统一为 C 接口，需自行封装 |
+| 帧输出 | 通过 `disposition` 判断是否使用写回结果 |
+| 视频时序 | 输出可能对应上一帧 |
+
+## 9. 升级步骤
+
+1. 备份工程、库搜索路径、签名脚本和 1.4.9 交付包。
+2. 更新 `SDK/include` 和 `SDK/lib`，重新链接 `libZegoEffects.dylib`。
+3. 配置 `@executable_path/../Frameworks` 并完成签名。
+4. 删除旧资源目录及资源注册调用。
+5. 用 `zego_effects_ext_create_online` 替换旧创建接口并填写配置。
+6. 注册 `zego_register_error_callback`，生命周期操作投递到业务线程。
+7. 视频帧迁移到 `image_buffer_rgb` 或 `image_buffer_yuv`。
+8. 静态图迁移到 `photo_rgb` 或 `photo_yuv`，按 `disposition` 取结果。
+9. 将滤镜、美妆改为枚举选款，删除挂件调用。
+10. 检查像素格式、平面长度和方向，完成[验证清单](#10-验证清单)。
+
+## 10. 验证清单
+
+| 检查项 | 预期结果 |
+| --- | --- |
+| 动态库装载 | 启动无 dyld 错误，创建返回 `0` |
+| 签名与分发 | 干净机器可加载动态库 |
+| 在线鉴权 | 无 5100001～5100006，缓存目录可写 |
+| 首帧 | 等待期间原帧可显示，成功后效果生效 |
+| RGB 视频帧 | 输出有效时写回正确 |
+| YUV 视频帧 | 平面长度正确，无 5000006 |
+| 静态图 | `photo` 接口同步输出正确 |
+| 画面方向 | 旋转、镜像与业务预期一致 |
+| 资源释放 | `uninit_env`、`destroy` 后无崩溃 |
+
+## 11. 常见问题
+
+### 创建返回非 0 怎么办？
+
+确认 `struct_size` 已赋值，`cache_dir` 为可写绝对路径，动态库与头文件版本一致，且未链接 1.4.9 旧库。
+
+### 为什么输出原帧？
+
+首次鉴权期间或鉴权失败后会返回 `ZEF_EXT_FRAME_PASSTHROUGH`，确认 `disposition` 后再使用写回结果。
