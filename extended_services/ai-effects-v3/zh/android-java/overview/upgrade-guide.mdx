@@ -1,81 +1,17 @@
-# Android 3.0 版本升级指南
+# 升级指南 - 3.0 版本
 
-本文介绍如何将 Android Java 集成从 ZegoEffects SDK 2.2.9 升级到 3.0。
+本文介绍如何将从 ZegoEffects SDK 2.x 升级到 3.0。
 
 <Note title="升级范围">
-3.0 包含不兼容变更。旧版资源注册、鉴权取证和部分效果接口已移除，升级后需重新编译并回归图像处理链路。
+3.0 包含不兼容变更，旧版资源注册、鉴权取证和部分效果接口已移除，升级后需重新编译并回归图像处理链路。
 </Note>
 
-## 1. 版本概览
 
-### 升级跨度
-
-- 起点：Android Java SDK 2.2.9；目标：3.0。
-- 方式：整体替换 AAR，按本文迁移代码，不支持新旧版本混用。
-
-### 主要变化
-
-- 默认模型、效果资源和着色器内置于 AAR。
-- 在线鉴权改由 SDK 使用 AppID 和 AppSign 自动取证、缓存和续期。
-- 滤镜、美妆由素材路径改为内置款式枚举。
-- 新增窄脸、肤色调整；部分旧接口更名或删除。
-- 内存帧输出晚一帧；纹理处理仍要求同一 GL 线程和 EGLContext。
-- 新增 5900008、5900009 直通状态。
-
-### 影响面
-
-涉及依赖、鉴权、效果设置、帧处理和错误处理。
-
-## 2. 升级前准备
-
-### 系统与工具链
-
-| 项目 | 要求 |
-| --- | --- |
-| 最低系统 | Android 8.0（API 26） |
-| 图形能力 | OpenGL ES 3.1 |
-| 编译环境 | JDK 17，Android SDK 35+ |
-| 构建工具 | 可运行交付包 Gradle 工程的 Android Studio |
-
-低于 Android 8.0 或缺少 OpenGL ES 3.1 时，SDK 可返回直通实例，业务应直接使用原帧。
-
-### 备份与回滚
-
-备份工程、`build.gradle`、AAR 和分支，保留回滚 Tag。
-
-### 应用身份与授权
-
-- 在 [ZEGO 控制台](https://console.zego.im) 开通 AI 美颜服务。
-- 确认 `applicationId` 与授权配置中的包名一致。
-- AppID 和 AppSign 通过受控渠道获取，避免写入日志或版本库。
-
-## 3. 依赖与产物变更
-
-### 交付物
-
-3.0 的 Android SDK 为 `SDK/ZegoEffects.aar`，包含各 ABI 原生库、默认模型、效果资源和着色器，默认支持 `arm64-v8a`、`armeabi-v7a`。
-
-### 集成与签名
-
-替换 `app/libs` 中的旧 AAR，依赖声明不变：
-
-```gradle
-dependencies {
-    implementation(files("libs/ZegoEffects.aar"))
-}
-```
-
-发布包使用正式签名，混淆规则使用 AAR 随包的消费者配置。
-
-### 打包与分发
-
-删除旧版模型、素材和着色器目录，避免重复资源。使用 Release 构建验证。
-
-## 4. 在线鉴权迁移
+## 在线鉴权迁移
 
 ### 新旧入口对照
 
-| 项目 | 2.2.9 | 3.0 |
+| 项目 | 2.x | 3.0 |
 | --- | --- | --- |
 | 创建实例 | 四参数 `create(...)`，需先换取 License | 三参数 [create](../client-sdk/api-reference/class.mdx#create) |
 | 授权信息 | `getAuthInfo(appSign, context)` | SDK 自动取证 |
@@ -101,57 +37,47 @@ effects.setEventHandler(new ZegoEffectsEventHandler() {
 
 `ZegoEffects` 位于 `im.zego.effects`，`ZegoEffectsEventHandler` 位于 `im.zego.effects.callback`。
 
-### 错误回调
-
-鉴权错误在主线程通过 `onError` 交付。注册后会补发首次鉴权错误，分流以 `errorCode` 为准。
-
-### 首帧透传
-
-鉴权等待期间可继续提交帧。最终失败或超时后 SDK 透传原帧，应用保持原画面并按[常见错误码](../error-codes.mdx)排查。
-
-## 5. API 变更对照
-
-### 接口变更项
-
-#### 创建接口
-
-四参数创建接口改为三参数 [create](../client-sdk/api-reference/class.mdx#create)。已使用三参数入口的应用可保留原调用。
-
-#### 资源注册接口
-
-`setResources`、`setModels` 已移除，删除调用即可，默认资源随 AAR 加载。
-
-#### 鉴权接口
-
-`getAuthInfo` 已移除，旧版 License 注入流程不再需要。
-
-#### 瘦脸接口更名
-
-| 2.2.9 | 3.0 |
-| --- | --- |
-| `enableSmallFace` | `enableFaceShortening` |
-| `setSmallFaceParam` | `setFaceShorteningParam` |
-| `ZegoEffectsSmallFaceParam` | `ZegoEffectsFaceShorteningParam` |
-
-强度范围由 -100～100 调整为 0～100，负值按 0 处理。需要旧版收窄效果时改用窄脸。
+## 接口变更
 
 #### 新增窄脸接口
 
 新增 `enableNarrowFace` 和 `setNarrowFaceParam`。
 
-#### 设备等级接口
+#### 创建实例接口变更
 
-`getDeviceLevel`、`ZEGO_EFFECTS_DEVICE_LEVEL`、`ZegoEffectsDeviceLevel` 已移除，档位改用 `setAdvancedConfig`。
+[create](../client-sdk/api-reference/class.mdx#create) 由四参数改为三参数。已使用三参数入口的应用可保留原调用。
 
-#### 背景马赛克接口
+#### 资源注册接口变更
+
+`setResources`、`setModels` 已移除，删除调用即可，默认资源随 AAR 加载。
+
+#### 鉴权接口变更
+
+`getAuthInfo` 已移除，旧版 License 注入流程不再需要。
+
+#### 瘦脸接口更名
+
+| 2.x                         | 3.0                                                               |
+| --------------------------- | ----------------------------------------------------------------- |
+| `enableSmallFace`           | [enableFaceShortening](@enableFaceShortening)                     |
+| `setSmallFaceParam`         | [setFaceShorteningParam](@setFaceShorteningParam)                 |
+| `ZegoEffectsSmallFaceParam` | [ZegoEffectsFaceShorteningParam](@-ZegoEffectsFaceShorteningParam) |
+
+强度范围由 -100～100 调整为 0～100，负值按 0 处理。需要旧版收窄效果时改用窄脸。
+
+#### 设备等级接口变更
+
+`getDeviceLevel`、`ZEGO_EFFECTS_DEVICE_LEVEL`、`ZegoEffectsDeviceLevel` 已移除，档位改用 [setAdvancedConfig](@setAdvancedConfig)。
+
+#### 背景马赛克接口变更
 
 `enable*BackgroundMosaic`、`set*BackgroundMosaicParam`、`ZegoEffectsMosaicParam`、`ZegoEffectsMosaicType` 已删除，改用背景分割模糊。
 
-#### 滤镜与美妆接口签名
+#### 滤镜与美妆接口签名变更
 
-`setFilter(String path)` 改为 `setFilter(ZegoEffectsFilterType)`；`setMakeup(String path)` 及各单项妆效素材路径改为枚举。强度与开关接口不变。
+`setFilter(String path)` 改为 `setFilter(ZegoEffectsFilterType)`；`setMakeup(String path)` 及各单项妆效素材路径改为枚举，强度与开关接口不变。
 
-## 6. 资源与模型变更
+## 资源与模型变更
 
 ### 默认资源内置
 
@@ -163,7 +89,7 @@ effects.setEventHandler(new ZegoEffectsEventHandler() {
 
 ### 滤镜与美妆枚举选款
 
-内置滤镜包括奶油、粉白、清新、秋日、冷调、夜色、胶片、日落、温馨和甜美等；美妆包括眼线、眼影、眼睫毛、腮红、口红、美瞳和风格妆。使用 `None` 枚举清除选款。详见[滤镜](../guides/filters.mdx)和[美妆](../guides/makeups.mdx)。
+内置滤镜包括奶油、粉白、清新、秋日、冷调、夜色、胶片、日落、温馨和甜美等；美妆包括眼线、眼影、眼睫毛、腮红、口红、美瞳和风格妆。使用 `None` 枚举清除选款。详情请参考[滤镜](../guides/filters.mdx)和[美妆](../guides/makeups.mdx)。
 
 ```java
 effects.setFilter(ZegoEffectsFilterType.Night);
@@ -174,7 +100,7 @@ effects.setFilterParam(filterParam);
 
 背景替换仍支持本地图片、视频或图像缓冲区。
 
-## 7. 帧处理与效果变更
+## 帧处理与效果变更
 
 ### 内存帧
 
@@ -188,11 +114,8 @@ RGB 使用 [processImageBufferRGB](../client-sdk/api-reference/class.mdx#process
 
 I420、YV12 使用三个平面，NV12、NV21 使用两个平面，宽高必须为正偶数。按格式顺序传入可写 `ByteBuffer[]` 及各平面有效字节数，SDK 保持调用方的 `position`。
 
-### 静态图
 
-单张图片可复用内存帧接口同步处理，返回后再读取缓冲区。
-
-## 8. 功能下线与行为变更
+## 功能下线与行为变更
 
 | 项目 | 变更 |
 | --- | --- |
@@ -202,43 +125,21 @@ I420、YV12 使用三个平面，NV12、NV21 使用两个平面，宽高必须�
 | 瘦脸范围 | -100～100 调整为 0～100 |
 | 内存帧时序 | 由当帧原地输出改为晚一帧 |
 
-## 9. 升级步骤
+## 常见问题
 
-1. 备份工程和 2.2.9 交付包，创建升级分支。
-2. 用 3.0 的 `ZegoEffects.aar` 替换旧包。
-3. 删除旧资源目录、`setResources`、`setModels` 及拷贝代码。
-4. 改为三参数 `create`，删除 `getAuthInfo` 和 License 注入。
-5. 注册 `ZegoEffectsEventHandler`，处理 `onError`。
-6. 将滤镜、美妆路径改为枚举，修正瘦脸名称和强度范围。
-7. 删除清晰度、挂件、背景马赛克和设备等级调用。
-8. 检查纹理 GL 线程与 EGLContext，确认内存帧晚一帧可接受。
-9. 在低版本或不支持 GLES 3.1 的设备上验证直通。
-10. 使用 Release 构建完成[验证清单](#10-验证清单)。
+<Accordion title="鉴权失败怎么办？" defaultOpen="false">
 
-## 10. 验证清单
+检查 AppID、AppSign、`applicationId` 和网络。5100001 为参数错误，5100002 为网络异常，5100006 为应用身份无效或包名不匹配。详情请参考[在线鉴权](../quick-starts/online-authentication.mdx)。
 
-| 检查项 | 预期结果 |
-| --- | --- |
-| AAR 装载 | 启动无 `UnsatisfiedLinkError`，`create` 返回实例 |
-| 在线鉴权 | 无 5100001～5100006 |
-| 首帧 | 等待期间原帧可显示，成功后效果生效 |
-| 资源释放 | `uninitEnv`、`destroy` 后无崩溃和泄漏 |
-| 直通 | 低版本收到 5900009，缺少 GLES 3.1 收到 5900008 时原帧可用 |
+</Accordion>
+<Accordion title="黑屏或无效果？" defaultOpen="false">
+确认 [initEnv](../client-sdk/api-reference/class.mdx#initenv) 宽高与输入一致，效果已 `enable` 且强度大于 0。纹理输入还需确认初始化、处理、释放处于同一 EGLContext。
 
-## 11. 常见问题
+</Accordion>
+<Accordion title="收到 5900008 或 5900009 怎么办？" defaultOpen="false">
+5900008 表示缺少 OpenGL ES 3.1，5900009 表示系统低于 Android 8.0。两者都会返回直通实例，业务应使用原帧，不应视为崩溃。详情请参考 [Android 直通状态](../error-codes.mdx#android-passthrough)。
 
-### 鉴权失败怎么办？
-
-检查 AppID、AppSign、`applicationId` 和网络。5100001 为参数错误，5100002 为网络异常，5100006 为应用身份无效或包名不匹配。详见[在线鉴权](../quick-starts/online-authentication.mdx)。
-
-### 黑屏或无效果？
-
-确认 `initEnv` 宽高与输入一致，效果已 `enable` 且强度大于 0。纹理输入还需确认初始化、处理、释放处于同一 EGLContext。
-
-### 收到 5900008 或 5900009 怎么办？
-
-5900008 表示缺少 OpenGL ES 3.1，5900009 表示系统低于 Android 8.0。两者都会返回直通实例，业务应使用原帧，不应视为崩溃。详见 [Android 直通状态](../error-codes.mdx#android-passthrough)。
-
-### 旧素材路径还能用吗？
-
+</Accordion>
+<Accordion title="旧素材路径还能用吗？" defaultOpen="false">
 不能。滤镜和美妆已改为内置枚举，旧路径参数无法编译；自定义背景仍支持文件或缓冲区。
+</Accordion>
