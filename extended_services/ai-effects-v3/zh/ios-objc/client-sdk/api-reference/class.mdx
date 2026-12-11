@@ -7,7 +7,7 @@ docType: API
 | 名称 | 名称 |
 | --- | --- |
 | [ZegoEffects](#zegoeffects) | [ZegoEffectsAdvancedConfig](#zegoeffectsadvancedconfig) |
-| [ZegoEffectsProcessResult](#zegoeffectsprocessresult) | [ZegoEffectsFaceDetectionResult](#zegoeffectsfacedetectionresult) |
+| [ZegoEffectsFaceDetectionResult](#zegoeffectsfacedetectionresult) | — |
 | [ZegoEffectsFilterParam](#zegoeffectsfilterparam) | [ZegoEffectsAcneRemovingParam](#zegoeffectsacneremovingparam) |
 | [ZegoEffectsSkinColorParam](#zegoeffectsskincolorparam) | [ZegoEffectsSmoothParam](#zegoeffectssmoothparam) |
 | [ZegoEffectsWhitenParam](#zegoeffectswhitenparam) | [ZegoEffectsRosyParam](#zegoeffectsrosyparam) |
@@ -27,7 +27,7 @@ docType: API
 
 ## ZegoEffects
 
-异步创建和事件代理在主队列交付。建议在后台串行队列依次管理实例、更新参数和处理图像。输入和输出缓冲区在 SDK 与其他消费者完成前须保持有效。
+事件代理在主队列交付。建议在后台串行队列依次管理实例、更新参数和处理图像。帧处理原地写回。
 
 *Declared in `ZegoEffects.h`*
 
@@ -82,195 +82,21 @@ docType: API
 </ParamField>
 
 <ParamField
-  name="getAuthInfo:"
-  prototype="+ (nullable NSString *)getAuthInfo:(NSString *)appSign;"
-  parent_name="ZegoEffects"
-  parent_type="class"
-  prefixes={["static"]}
-  desc="生成包含 iOS 平台和当前应用 Bundle ID 的授权信息。">
-
-**参数**
-
-| 名称 | 类型 | 描述 |
-| --- | --- | --- |
-| `appSign` | `NSString *` | ZEGO 控制台分配的 AppSign，不得为 nil。 |
-
-**详情**
-
-生成包含 iOS 平台和当前应用 Bundle ID 的授权信息。
-
-此方法不获取许可证，也不表示鉴权成功。不要将 AppSign 或授权信息写入日志。
-
-**返回值**
-
-授权信息字符串；参数无效或生成失败时返回 nil。
-
-</ParamField>
-
-<ParamField
-  name="setResources:"
-  prototype="+ (void)setResources:(nullable NSArray&lt;NSString *&gt; *)resourceInfoList;"
-  parent_name="ZegoEffects"
-  parent_type="class"
-  prefixes={["static"]}
-  desc="注册自定义资源路径，必须在创建实例前调用。">
-
-**参数**
-
-| 名称 | 类型 | 描述 |
-| --- | --- | --- |
-| `resourceInfoList` | `nullable NSArray<NSString *> *` | 资源路径数组；允许 nil，表示不提供自定义路径。 |
-
-**详情**
-
-注册自定义资源路径，必须在创建实例前调用。
-
-默认模型与效果资源已内嵌，常规集成无需调用。此方法会影响后续实例使用的全局资源配置。
-
-</ParamField>
-
-<ParamField
   name="create:appSign:"
-  prototype="+ (nullable ZegoEffects *)create:(NSInteger)appID appSign:(nullable NSString *)appSign;"
+  prototype="+ (nullable ZegoEffects *)create:(NSInteger)appID appSign:(NSString *)appSign;"
   parent_name="ZegoEffects"
   parent_type="class"
   prefixes={["static"]}
-  desc="创建实例并启动在线鉴权，返回时不保证鉴权已经完成。">
+  desc="创建实例并启动后台在线鉴权。">
 
-**参数**
+取得实例后立即设置事件代理。首次鉴权期间可以提交帧，最终失败或超时后透传原帧，错误在主队列通过 [ZegoEffectsEventHandler](./protocol.mdx#zegoeffectseventhandler) 通知。SDK 管理授权缓存和续期，并校验应用的 Bundle ID。
 
-| 名称 | 类型 | 描述 |
-| --- | --- | --- |
-| `appID` | `NSInteger` | ZEGO 控制台分配的 AppID，必须大于 0。 |
-| `appSign` | `nullable NSString *` | 对应 AppID 的非空 AppSign，不得为 nil。 |
+| 参数 | 说明 |
+| --- | --- |
+| `appID` | ZEGO 控制台分配的 AppID。 |
+| `appSign` | 对应 AppID 的非空 AppSign。 |
 
-**详情**
-
-创建实例并启动在线鉴权，返回时不保证鉴权已经完成。
-
-在线鉴权等待期间可以处理，最终失败或超时后直通原帧。失败通过 eventHandler 在主队列通知。 缓存与续期由 SDK 管理，应用 Bundle ID 必须在许可证允许范围内。
-
-**返回值**
-
-可接入视频链路的实例；无法创建实例时返回 nil。
-
-</ParamField>
-
-<ParamField
-  name="create:appSign:completion:"
-  prototype="+ (void)create:(NSInteger)appID appSign:(NSString *)appSign completion:(ZegoEffectsCreateCompletion)completion;"
-  parent_name="ZegoEffects"
-  parent_type="class"
-  prefixes={["static"]}
-  desc="在线创建实例，通过 Block 异步通知首次鉴权结果。">
-
-**参数**
-
-| 名称 | 类型 | 描述 |
-| --- | --- | --- |
-| `appID` | `NSInteger` | ZEGO 控制台分配的 AppID，必须大于 0。 |
-| `appSign` | `NSString *` | 对应 AppID 的非空 AppSign，不得为 nil。 |
-| `completion` | `ZegoEffectsCreateCompletion` | 创建完成通知，必须提供；传 nil 时不执行创建。 |
-
-**详情**
-
-在线创建实例，通过 Block 异步通知首次鉴权结果。
-
-completion 在主队列执行一次，参数错误也会异步通知；后台续期不会重复通知。 成功时业务方须持有实例，并在后台线程初始化和处理图像。失败实例由 SDK 清理。 建议将初始化和图像处理安排到同一后台串行队列，以保证调用顺序。
-
-</ParamField>
-
-<ParamField
-  name="create:appSign:callback:"
-  prototype="+ (void)create:(NSInteger)appID appSign:(NSString *)appSign callback:(ZegoEffectsCreateCompletion)callback __attribute__((deprecated(&quot;Use create:appSign:completion:&quot;)));"
-  parent_name="ZegoEffects"
-  parent_type="class"
-  prefixes={["static"]}
-  desc="兼容旧版在线创建入口，回调语义与 completion: 一致。">
-
-**参数**
-
-| 名称 | 类型 | 描述 |
-| --- | --- | --- |
-| `appID` | `NSInteger` | 已开通 AI 美颜的 AppID。 |
-| `appSign` | `NSString *` | AppID 对应的 AppSign。 |
-| `callback` | `ZegoEffectsCreateCompletion` | 事件或完成回调。 |
-
-**详情**
-
-兼容旧版在线创建入口，回调语义与 completion: 一致。
-
-</ParamField>
-
-<ParamField
-  name="setLicense:"
-  prototype="- (NSInteger)setLicense:(nullable NSString *)license;"
-  parent_name="ZegoEffects"
-  parent_type="class"
-  desc="设置并在本地验证已有实例的许可证内容，不发起获取许可证的网络请求。">
-
-**参数**
-
-| 名称 | 类型 | 描述 |
-| --- | --- | --- |
-| `license` | `nullable NSString *` | 许可证内容字符串，不是文件路径；nil 或空字符串清除当前许可证。 |
-
-**详情**
-
-设置并在本地验证已有实例的许可证内容，不发起获取许可证的网络请求。
-
-同步创建的实例以手动设置为准，并停止该实例的后台取证与续期。 带 Block 创建的实例继续按原计划续期。设置失败会清除当前许可证，应检查返回码。
-
-**返回值**
-
-0 表示成功；nil 或空字符串返回 5000001，销毁后返回 5900007，其他失败返回底层错误码。
-
-</ParamField>
-
-<ParamField
-  name="authStatus"
-  prototype="@property (nonatomic, readonly) NSInteger authStatus;"
-  parent_name="ZegoEffects"
-  parent_type="class"
-  desc="当前授权状态，0 表示有效，5900010 表示等待首次结果，其余为具体错误码。">
-
-**详情**
-
-当前授权状态，0 表示有效，5900010 表示等待首次结果，其余为具体错误码。
-
-使用无 Block 的在线创建入口时，可在工作队列检查此值并设置等待时限。 此属性只读取状态，不发起网络请求；具体失败原因见对应错误码。
-
-</ParamField>
-
-<ParamField
-  name="processingAuthStatus"
-  prototype="@property (nonatomic, readonly) NSInteger processingAuthStatus;"
-  parent_name="ZegoEffects"
-  parent_type="class"
-  desc="返回 0 时允许处理，包括在线鉴权的启动阶段。">
-
-**详情**
-
-返回 0 时允许处理，包括在线鉴权的启动阶段。
-
-</ParamField>
-
-<ParamField
-  name="observeInitialAuth:"
-  prototype="- (void)observeInitialAuth:(nullable ZegoEffectsCreateCompletion)observer;"
-  parent_name="ZegoEffects"
-  parent_type="class"
-  desc="观察同步创建实例的首次授权结果，主队列交付。">
-
-**参数**
-
-| 名称 | 类型 | 描述 |
-| --- | --- | --- |
-| `observer` | `nullable ZegoEffectsCreateCompletion` | 首次授权结果观察者。 |
-
-**详情**
-
-观察同步创建实例的首次授权结果，主队列交付。
+无法创建时返回 `nil`。
 
 </ParamField>
 
@@ -313,55 +139,7 @@ effects 高级功能开关，如不设置，默认不使用特殊功能。使用
 
 初始化图像处理环境。
 
-在鉴权成功后调用。初始化可能耗时，应在后台线程执行，避免阻塞主线程。 建议与图像处理操作在同一后台串行队列执行，以保证调用顺序。 初始化失败通过事件代理通知。
-
-</ParamField>
-
-<ParamField
-  name="processImageBufferWithResult:"
-  prototype="- (ZegoEffectsProcessResult *)processImageBufferWithResult:(CVPixelBufferRef _Nullable)buffer;"
-  parent_name="ZegoEffects"
-  parent_type="class"
-  desc="处理视频图像并返回处理状态与输出缓冲区。">
-
-**参数**
-
-| 名称 | 类型 | 描述 |
-| --- | --- | --- |
-| `buffer` | `CVPixelBufferRef _Nullable` | BGRA、RGBA 或 NV12 图像缓冲区；nil 作为非法参数报告。 |
-
-**详情**
-
-处理视频图像并返回处理状态与输出缓冲区。输出可能对应上一帧。
-
-在鉴权及 initEnv: 成功后，在后台串行队列调用。检查结果的 disposition。 若为 Submitted，等 whenCompleted: 通知成功后再读取或跨队列使用 outputBuffer。 静态图片请调用 processImageBufferSynchronouslyWithResult:。
-
-**返回值**
-
-处理结果。使用结果提供的 outputBuffer。
-
-</ParamField>
-
-<ParamField
-  name="processImageBufferSynchronouslyWithResult:"
-  prototype="- (ZegoEffectsProcessResult *)processImageBufferSynchronouslyWithResult:(CVPixelBufferRef _Nullable)buffer;"
-  parent_name="ZegoEffects"
-  parent_type="class"
-  desc="同步处理单张图片。">
-
-**参数**
-
-| 名称 | 类型 | 描述 |
-| --- | --- | --- |
-| `buffer` | `CVPixelBufferRef _Nullable` | BGRA、RGBA 或 NV12 图像缓冲区；nil 作为非法参数报告。 |
-
-**详情**
-
-同步处理单张图片。在鉴权及 initEnv: 成功后，在后台串行队列调用。
-
-**返回值**
-
-处理结果。成功时，输出缓冲区在返回后即可读取。
+取得实例并注册事件代理后，在后台串行队列调用。鉴权期间初始化可能延后，通过 `isEnvInited` 查询处理环境状态。初始化失败通过事件代理通知。
 
 </ParamField>
 
@@ -370,38 +148,9 @@ effects 高级功能开关，如不设置，默认不使用特殊功能。使用
   prototype="- (void)processImageBuffer:(CVPixelBufferRef _Nullable)buffer;"
   parent_name="ZegoEffects"
   parent_type="class"
-  desc="处理视频图像并将结果原地写回。">
+  desc="原地处理视频帧。">
 
-**参数**
-
-| 名称 | 类型 | 描述 |
-| --- | --- | --- |
-| `buffer` | `CVPixelBufferRef _Nullable` | 可读写图像缓冲区；调用返回前须保持有效，nil 作为非法参数报告。 |
-
-**详情**
-
-处理视频图像并将结果原地写回。输出可能对应上一帧。
-
-在 initEnv 初始化成功且授权有效后调用。图像处理可能耗时，应在后台线程执行。 建议将参数更新、图像处理和资源释放安排到同一后台串行队列，以保证调用顺序。 处理非共享 BGRA 缓冲区或需要读取处理状态时，调用 processImageBufferWithResult:。
-
-</ParamField>
-
-<ParamField
-  name="diagnostics"
-  prototype="- (NSDictionary&lt;NSString *, id&gt; *)diagnostics;"
-  parent_name="ZegoEffects"
-  parent_type="class"
-  desc="读取独立诊断快照，用于排查参数和处理状态。">
-
-**详情**
-
-读取独立诊断快照，用于排查参数和处理状态。
-
-快照包含参数、最近错误和帧统计，不包含授权密钥或图像，不改变当前效果设置。
-
-**返回值**
-
-由 ARC 管理的诊断字典，数据以调用时的快照为准。
+传入可读写的 `CVPixelBufferRef`，支持 BGRA、RGBA 和 NV12。NV12 须有两个平面，宽高为偶数，支持全范围和视频范围。初始化成功后，在同一后台串行队列提交。方法返回后可使用同一个缓冲区预览或推流。开启视频配对时，本次写回的画面可能来自上一帧。处理错误通过事件代理报告。
 
 </ParamField>
 
@@ -721,20 +470,12 @@ SDK 同步复制缓冲，支持 BGRA/RGBA/NV12；调用返回后可释放或重�
 
 <ParamField
   name="setFilter:"
-  prototype="- (ZegoEffects *)setFilter:(nullable NSString *)path;"
+  prototype="- (ZegoEffects *)setFilter:(ZegoEffectsFilterType)type;"
   parent_name="ZegoEffects"
   parent_type="class"
-  desc="设置滤镜素材或强度。">
+  desc="选择或清除内置滤镜。">
 
-**参数**
-
-| 名称 | 类型 | 描述 |
-| --- | --- | --- |
-| `path` | `nullable NSString *` | 素材的绝对路径。 |
-
-**详情**
-
-设置绝对路径的风格滤镜 .bundle 或 512×512 LUT 图片；nil/空字符串移除。每次只启用一款。
+在处理环境就绪后调用。传入 [ZegoEffectsFilterType](./enum.mdx#zegoeffectsfiltertype) 选择内置滤镜，传 `ZegoEffectsFilterTypeNone` 清除选款。更换款式沿用当前滤镜强度，初始强度为 50。强度为 0 时保留选款。返回当前实例，支持链式调用。
 
 </ParamField>
 
@@ -759,20 +500,12 @@ SDK 同步复制缓冲，支持 BGRA/RGBA/NV12；调用返回后可释放或重�
 
 <ParamField
   name="setBlusher:"
-  prototype="- (ZegoEffects *)setBlusher:(nullable NSString *)path;"
+  prototype="- (ZegoEffects *)setBlusher:(ZegoEffectsBlusherType)type;"
   parent_name="ZegoEffects"
   parent_type="class"
-  desc="设置腮红素材或强度。">
+  desc="选择或清除内置腮红。">
 
-**参数**
-
-| 名称 | 类型 | 描述 |
-| --- | --- | --- |
-| `path` | `nullable NSString *` | 素材的绝对路径。 |
-
-**详情**
-
-设置旧版 .bundle 目录绝对路径；nil/空串移除本类别。单妆与风格妆互斥。
+在处理环境就绪后调用。传入 [ZegoEffectsBlusherType](./enum.mdx#zegoeffectsblushertype) 选择内置腮红，传 `ZegoEffectsBlusherTypeNone` 清除选款。使用对应的参数接口调整强度。返回当前实例，支持链式调用。
 
 </ParamField>
 
@@ -797,20 +530,12 @@ SDK 同步复制缓冲，支持 BGRA/RGBA/NV12；调用返回后可释放或重�
 
 <ParamField
   name="setEyeliner:"
-  prototype="- (ZegoEffects *)setEyeliner:(nullable NSString *)path;"
+  prototype="- (ZegoEffects *)setEyeliner:(ZegoEffectsEyelinerType)type;"
   parent_name="ZegoEffects"
   parent_type="class"
-  desc="设置眼线素材或强度。">
+  desc="选择或清除内置眼线。">
 
-**参数**
-
-| 名称 | 类型 | 描述 |
-| --- | --- | --- |
-| `path` | `nullable NSString *` | 素材的绝对路径。 |
-
-**详情**
-
-设置旧版 .bundle 目录绝对路径；nil/空串移除本类别。单妆与风格妆互斥。
+在处理环境就绪后调用。传入 [ZegoEffectsEyelinerType](./enum.mdx#zegoeffectseyelinertype) 选择内置眼线，传 `ZegoEffectsEyelinerTypeNone` 清除选款。使用对应的参数接口调整强度。返回当前实例，支持链式调用。
 
 </ParamField>
 
@@ -835,20 +560,12 @@ SDK 同步复制缓冲，支持 BGRA/RGBA/NV12；调用返回后可释放或重�
 
 <ParamField
   name="setEyeshadow:"
-  prototype="- (ZegoEffects *)setEyeshadow:(nullable NSString *)path;"
+  prototype="- (ZegoEffects *)setEyeshadow:(ZegoEffectsEyeshadowType)type;"
   parent_name="ZegoEffects"
   parent_type="class"
-  desc="设置眼影素材或强度。">
+  desc="选择或清除内置眼影。">
 
-**参数**
-
-| 名称 | 类型 | 描述 |
-| --- | --- | --- |
-| `path` | `nullable NSString *` | 素材的绝对路径。 |
-
-**详情**
-
-设置旧版 .bundle 目录绝对路径；nil/空串移除本类别。单妆与风格妆互斥。
+在处理环境就绪后调用。传入 [ZegoEffectsEyeshadowType](./enum.mdx#zegoeffectseyeshadowtype) 选择内置眼影，传 `ZegoEffectsEyeshadowTypeNone` 清除选款。使用对应的参数接口调整强度。返回当前实例，支持链式调用。
 
 </ParamField>
 
@@ -873,20 +590,12 @@ SDK 同步复制缓冲，支持 BGRA/RGBA/NV12；调用返回后可释放或重�
 
 <ParamField
   name="setEyelashes:"
-  prototype="- (ZegoEffects *)setEyelashes:(nullable NSString *)path;"
+  prototype="- (ZegoEffects *)setEyelashes:(ZegoEffectsEyelashesType)type;"
   parent_name="ZegoEffects"
   parent_type="class"
-  desc="设置眼睫毛素材或强度。">
+  desc="选择或清除内置眼睫毛。">
 
-**参数**
-
-| 名称 | 类型 | 描述 |
-| --- | --- | --- |
-| `path` | `nullable NSString *` | 素材的绝对路径。 |
-
-**详情**
-
-设置旧版 .bundle 目录绝对路径；nil/空串移除本类别。单妆与风格妆互斥。
+在处理环境就绪后调用。传入 [ZegoEffectsEyelashesType](./enum.mdx#zegoeffectseyelashestype) 选择内置眼睫毛，传 `ZegoEffectsEyelashesTypeNone` 清除选款。使用对应的参数接口调整强度。返回当前实例，支持链式调用。
 
 </ParamField>
 
@@ -911,20 +620,12 @@ SDK 同步复制缓冲，支持 BGRA/RGBA/NV12；调用返回后可释放或重�
 
 <ParamField
   name="setLipstick:"
-  prototype="- (ZegoEffects *)setLipstick:(nullable NSString *)path;"
+  prototype="- (ZegoEffects *)setLipstick:(ZegoEffectsLipstickType)type;"
   parent_name="ZegoEffects"
   parent_type="class"
-  desc="设置口红素材或强度。">
+  desc="选择或清除内置口红。">
 
-**参数**
-
-| 名称 | 类型 | 描述 |
-| --- | --- | --- |
-| `path` | `nullable NSString *` | 素材的绝对路径。 |
-
-**详情**
-
-设置旧版 .bundle 目录绝对路径；nil/空串移除本类别。单妆与风格妆互斥。
+在处理环境就绪后调用。传入 [ZegoEffectsLipstickType](./enum.mdx#zegoeffectslipsticktype) 选择内置口红，传 `ZegoEffectsLipstickTypeNone` 清除选款。使用对应的参数接口调整强度。返回当前实例，支持链式调用。
 
 </ParamField>
 
@@ -949,20 +650,12 @@ SDK 同步复制缓冲，支持 BGRA/RGBA/NV12；调用返回后可释放或重�
 
 <ParamField
   name="setColoredcontacts:"
-  prototype="- (ZegoEffects *)setColoredcontacts:(nullable NSString *)path;"
+  prototype="- (ZegoEffects *)setColoredcontacts:(ZegoEffectsColoredcontactsType)type;"
   parent_name="ZegoEffects"
   parent_type="class"
-  desc="设置美瞳素材或强度。">
+  desc="选择或清除内置美瞳。">
 
-**参数**
-
-| 名称 | 类型 | 描述 |
-| --- | --- | --- |
-| `path` | `nullable NSString *` | 素材的绝对路径。 |
-
-**详情**
-
-设置旧版 .bundle 目录绝对路径；nil/空串移除本类别。单妆与风格妆互斥。
+在处理环境就绪后调用。传入 [ZegoEffectsColoredcontactsType](./enum.mdx#zegoeffectscoloredcontactstype) 选择内置美瞳，传 `ZegoEffectsColoredcontactsTypeNone` 清除选款。使用对应的参数接口调整强度。返回当前实例，支持链式调用。
 
 </ParamField>
 
@@ -987,20 +680,12 @@ SDK 同步复制缓冲，支持 BGRA/RGBA/NV12；调用返回后可释放或重�
 
 <ParamField
   name="setMakeup:"
-  prototype="- (ZegoEffects *)setMakeup:(nullable NSString *)path;"
+  prototype="- (ZegoEffects *)setMakeup:(ZegoEffectsMakeupType)type;"
   parent_name="ZegoEffects"
   parent_type="class"
-  desc="设置风格妆素材或强度。">
+  desc="选择或清除内置风格妆。">
 
-**参数**
-
-| 名称 | 类型 | 描述 |
-| --- | --- | --- |
-| `path` | `nullable NSString *` | 素材的绝对路径。 |
-
-**详情**
-
-设置旧版 .bundle 目录绝对路径；nil/空串移除本类别。单妆与风格妆互斥。
+在处理环境就绪后调用。传入 [ZegoEffectsMakeupType](./enum.mdx#zegoeffectsmakeuptype) 选择内置风格妆，传 `ZegoEffectsMakeupTypeNone` 清除选款。使用对应的参数接口调整强度。风格妆与单项美妆互斥。返回当前实例，支持链式调用。
 
 </ParamField>
 
@@ -1684,42 +1369,7 @@ SDK 同步复制缓冲，支持 BGRA/RGBA/NV12；调用返回后可释放或重�
 
 处理环境是否已经初始化成功。
 
-YES 表示可提交图像；NO 表示尚未初始化、初始化失败或环境已释放。 此属性不代表当前授权一定有效，也不发起初始化。
-
-</ParamField>
-
-<ParamField
-  name="setFeature:enabled:intensity:error:"
-  prototype="- (BOOL)setFeature:(NSString *)key enabled:(BOOL)enabled intensity:(int)intensity error:(NSError *_Nullable *_Nullable)error;"
-  parent_name="ZegoEffects"
-  parent_type="class"
-  desc="在一次实例调用中组合更新效果开关和强度。">
-
-**参数**
-
-| 名称 | 类型 | 描述 |
-| --- | --- | --- |
-| `key` | `NSString *` | 当前支持的效果 key，完整列表及范围见接口文档，不得为 nil。 |
-| `enabled` | `BOOL` | YES 开启，NO 关闭。 |
-| `intensity` | `int` | 对应效果范围内的强度，取值范围与具名参数接口一致。 |
-| `error` | `NSError *_Nullable *_Nullable` | 可选错误输出地址；失败时写入错误，允许传 NULL。 |
-
-**详情**
-
-在一次实例调用中组合更新效果开关和强度。
-
-在 initEnv 初始化成功后调用。 建议与图像处理操作在同一后台串行队列执行，以保证调用顺序。 与具名参数接口的越界截断不同，此接口拒绝越界值。 开启效果时检查相应功能授权；强度校验失败不应用本次更新。
-
-**效果键**
-
-- 美颜可用键为 `smooth`、`whiten`、`rosy`、`sharpen`、`wrinkles_removing`、`darkcircles_removing`、`acne_removing`。
-- 美型可用键为 `big_eyes`、`face_lifting`、`face_narrowing`、`small_mouth`、`nose_narrowing`、`nose_lengthening`、`long_chin`、`forehead_shortening`、`mandible_slimming`、`cheekbone_slimming`、`face_shortening`、`eyes_brightening`、`teeth_whitening`。
-
-取值范围见 [美颜](../../guides/face-beautification.mdx) 和 [美型](../../guides/shape-retouch.mdx)。
-
-**返回值**
-
-YES 表示接受本次设置；未知 key、非法参数、环境未就绪等校验失败时返回 NO。
+YES 表示处理环境已就绪。NO 表示环境尚未就绪、初始化失败或已释放。鉴权及运行错误通过事件代理报告。
 
 </ParamField>
 
@@ -2110,6 +1760,17 @@ YES 表示接受本次设置；未知 key、非法参数、环境未就绪等校
 
 </ParamField>
 
+<ParamField
+  name="processImageBufferSync:"
+  prototype="- (void)processImageBufferSync:(CVPixelBufferRef _Nullable)buffer;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="原地同步处理当前帧。">
+
+传入可读写的 BGRA、RGBA 或 NV12 `CVPixelBufferRef`。NV12 须有两个平面，宽高为偶数。适用于单张图片或需要同步处理的帧。使用高档（3）处理并保留实例的视频档位配置。处理成功后从同一个缓冲区读取结果。处理错误通过事件代理报告。
+
+</ParamField>
+
 ## ZegoEffectsAdvancedConfig
 
 SDK 高级配置。支持的键和值由技术支持提供。
@@ -2117,62 +1778,6 @@ SDK 高级配置。支持的键和值由技术支持提供。
 ```objc
 @property (nonatomic, copy, nullable) NSDictionary<NSString *, NSString *> *advancedConfig;
 ```
-
-## ZegoEffectsProcessResult
-
-图像处理结果，由 ARC 管理。
-
-```objc
-@property (nonatomic, readonly) NSInteger code;
-@property (nonatomic, readonly) ZegoEffectsFrameDisposition disposition;
-@property (nonatomic, readonly) double processMilliseconds;
-@property (nonatomic, readonly, nullable) CVPixelBufferRef outputBuffer;
-- (void)whenCompleted:(void (^)(NSInteger code))completion;
-```
-
-<ParamField
-  name="code"
-  prototype="@property (nonatomic, readonly) NSInteger code;"
-  parent_name="ZegoEffectsProcessResult"
-  parent_type="class"
->
-
-0 表示处理成功，其余为 SDK 错误码；仍须同时检查 disposition。
-
-</ParamField>
-
-<ParamField
-  name="processMilliseconds"
-  prototype="@property (nonatomic, readonly) double processMilliseconds;"
-  parent_name="ZegoEffectsProcessResult"
-  parent_type="class"
->
-
-本次调用耗时（毫秒）；参数校验失败时为 0。
-
-</ParamField>
-
-<ParamField
-  name="outputBuffer"
-  prototype="@property (nonatomic, readonly, nullable) CVPixelBufferRef outputBuffer;"
-  parent_name="ZegoEffectsProcessResult"
-  parent_type="class"
->
-
-Actual output, retained by this result. BGRA fallback can return a different buffer.
-
-</ParamField>
-
-<ParamField
-  name="whenCompleted:"
-  prototype="- (void)whenCompleted:(void (^)(NSInteger code))completion;"
-  parent_name="ZegoEffectsProcessResult"
-  parent_type="class"
->
-
-Main-queue GPU completion; retains this result through callback delivery. 0 means ready. Output must not be overwritten until all downstream consumers have finished.
-
-</ParamField>
 
 ## ZegoEffectsFaceDetectionResult
 

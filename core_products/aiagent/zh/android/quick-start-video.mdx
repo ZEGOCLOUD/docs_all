@@ -1,0 +1,386 @@
+---
+date: "2026-12-03"
+---
+import {getPlatformData} from "/snippets/utils-content-parser.js"
+
+
+export const expressSDKMap = {
+  'Android': <a href='/real-time-voice-android/quick-start/integrating-sdk' target='_blank'>ZEGO Express SDK</a>,
+  'iOS': <a href='/real-time-voice-ios/quick-start/integrating-sdk' target='_blank'>ZEGO Express SDK</a>,
+  'Web': <a href='/real-time-voice-web/quick-start/integrating-sdk' target='_blank'>ZEGO Express SDK</a>,
+  'Flutter': <a href='/real-time-voice-flutter/quick-start/integrating-sdk' target='_blank'>ZEGO Express SDK</a>,
+  'MiniProgram': <a href='/real-time-voice-miniprogram/quick-start/we-chat/integrating-sdk' target='_blank'>ZEGO Express SDK</a>,
+}
+
+# 快速发起视频通话
+
+本文档用于说明如何快速集成客户端 SDK（ZEGO Express SDK）并实现与智能体进行视频互动。通话过程中，服务端会按固定间隔对用户视频流抽帧，并将抽帧图片与用户语音一起交给支持图片输入的大语言模型（LLM），因此智能体不仅能“听到”，还能“看到”用户展示的画面。
+
+<Note title="与语音通话的差异">
+与[快速发起语音通话](./quick-start.mdx)相比，视频通话的差异主要有三点：
+- 服务端：创建智能体实例时需要通过 `InputModalityConfig` 开启多模态输入（`Modality` 包含 `Image` 并开启抽帧），智能体才能结合用户画面进行回复。
+- 模型：注册智能体时配置的 LLM 必须支持图片输入。
+- 客户端：Android 客户端需要额外申请摄像头权限，在推流前开启摄像头并推送包含视频的流。
+</Note>
+
+## 前提条件
+
+- 已在 [ZEGO 控制台](https://console.zego.im/) 创建项目，并申请有效的 AppID 和 ServerSecret，详情请参考 [控制台 - 项目信息](/console/project-info)。
+- 已从[下载页面](./introduction/download.mdx)下载针对 AI Agent 优化的 ZEGO Express SDK，并集成到您的项目中。
+- 已按 [业务后台快速开始指引](/aiagent-server/quick-start) 集成了 AI Agent 相关视频通话的服务端 API。
+- 已确认注册智能体时配置的 LLM 支持图片输入（例如 `qwen3.8-flash`），否则智能体无法识别视频画面。
+
+## 示例代码
+
+以下是接入实时互动 AI Agent API 的业务后台示例代码，您可以参考示例代码来实现自己的业务逻辑。
+
+<CardGroup cols={2}>
+<Card title="业务后台示例代码"  href="https://github.com/ZEGOCLOUD/ai_agent_quick_start_server" target="_blank">
+包含最基本的获取 ZEGO Token、注册智能体、创建智能体实例、删除智能体实例等能力。
+</Card>
+</CardGroup>
+
+以下是客户端示例代码，您可以参考示例代码来实现自己的业务逻辑。
+
+<CardGroup cols={2}>
+<Card title="Android 客户端示例代码" href="https://github.com/ZEGOCLOUD/ai_agent_quick_start/tree/master/android" target="_blank">
+包含最基本的登录、推流、拉流、退出房间等能力。
+</Card>
+</CardGroup>
+
+以下视频演示了如何跑通服务端和客户端示例代码并跟智能体进行实时互动。
+<Video src="https://doc-media.zego.im/docuo/557a014d7c.mp4" />
+
+## 整体业务流程
+
+1. 服务端，参考[业务后台快速开始](/aiagent-server/quick-start)文档跑通业务后台示例代码，部署好业务后台
+    - 接入实时互动 AI Agent API 管理智能体。
+    - 创建智能体实例时开启多模态输入，使智能体能够接收用户的视频画面。
+2. 客户端，跑通示例代码
+    - 通过业务后台创建和管理智能体。
+    - 集成  {getPlatformData(props,expressSDKMap)} 完成实时通信，并推送包含视频的流。
+
+完成以上两个步骤后即可实现将智能体加入房间并与真实用户进行实时视频互动。
+
+```mermaid
+sequenceDiagram
+    participant 客户端
+    participant 业务后台
+    participant AI Agent 后台
+
+    业务后台->>业务后台: 注册智能体
+    业务后台->>AI Agent 后台: 注册智能体
+    AI Agent 后台-->>业务后台: 智能体信息
+
+    客户端->>业务后台: 通知业务后台开始通话
+    业务后台->>AI Agent 后台: 创建智能体实例（开启多模态输入）
+    AI Agent 后台->>AI Agent 后台: 智能体登录房间并推流、拉用户流
+    AI Agent 后台-->>业务后台:响应
+    业务后台-->>客户端:响应
+
+    客户端->业务后台: 请求 Token
+    业务后台-->>客户端: Token
+
+    客户端->>客户端: 初始化 ZEGO Express SDK 后登录房间并推送包含视频的流
+
+    客户端->>客户端: 用户拉智能体流
+
+    客户端->>业务后台: 通知业务后台停止通话
+    业务后台->>AI Agent 后台: 删除智能体实例
+    AI Agent 后台-->>业务后台:响应
+    业务后台-->>客户端:响应
+
+    客户端->>客户端: 用户停止推流并退出房间
+```
+
+## 核心能力实现
+
+### 集成 ZEGO Express SDK
+
+请参考 [集成 SDK > 2.2 > 方式2](/real-time-voice-android/quick-start/integrating-sdk#copy-sdk-aar-file-manually) 手动集成 SDK。集成 SDK 后按以下步骤初始化 ZegoExpressEngine。
+
+<Warning title="注意">
+必须使用[下载 SDK 及 Demo](./introduction/download.mdx)页面针对 AI Agent 优化的 ZEGO Express SDK 版本，否则无法正常显示字幕。
+</Warning>
+
+<div>
+<Steps>
+<Step title="添加权限声明">
+进入 "app/src/main" 目录，打开 "AndroidManifest.xml" 文件，添加权限（视频通话需要额外声明摄像头权限 `CAMERA`）。
+```xml AndroidManifest.xml
+<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+<uses-permission android:name="android.permission.INTERNET" />
+<uses-permission android:name="android.permission.RECORD_AUDIO" />
+<uses-permission android:name="android.permission.CAMERA" />
+```
+</Step>
+<Step title="运行时一次性申请录音与摄像头权限">
+请一次性申请录音与摄像头两个权限，并在回调中分别读取两个权限的授予结果。只有两个权限都已授予后，才能继续登录房间并开启摄像头推流；任一权限被拒绝，请提示用户并终止后续视频通话流程。
+
+<Note title="说明">
+回调中调用的 `loginRoom(userId, userName, token, callback)` 即下文「用户进入房间并推流」章节给出的登录并推流示例。实际集成时，请先从您的业务后台获取 token，再用 `userId`、`userName`、`token` 调用该方法完成登录并推送包含视频的流。
+</Note>
+
+```java
+private final ActivityResultLauncher<String[]> requestPermissionLauncher = registerForActivityResult(
+    new ActivityResultContracts.RequestMultiplePermissions(), new ActivityResultCallback<Map<String, Boolean>>() {
+        @Override
+        public void onActivityResult(Map<String, Boolean> result) {
+            boolean audioGranted = Boolean.TRUE.equals(result.get(Manifest.permission.RECORD_AUDIO));
+            boolean cameraGranted = Boolean.TRUE.equals(result.get(Manifest.permission.CAMERA));
+            if (audioGranted && cameraGranted) {
+                // 两个权限都已授予，再登录房间并开启摄像头推流
+                // loginRoom(...) 的实现见下文「用户进入房间并推流」章节
+                loginRoom(userId, userName, token, null);
+            } else {
+                // 任一权限被拒绝，提示用户并停止后续视频通话流程
+                Toast.makeText(getApplicationContext(),
+                    "需要录音与摄像头权限才能进行视频通话", Toast.LENGTH_LONG).show();
+            }
+        }
+    });
+// 一次性申请录音与摄像头权限
+requestPermissionLauncher.launch(new String[]{
+    Manifest.permission.RECORD_AUDIO,
+    Manifest.permission.CAMERA
+});
+```
+</Step>
+<Step title="创建并初始化 ZegoExpressEngine">
+```java {3}
+ZegoEngineProfile zegoEngineProfile = new ZegoEngineProfile();
+zegoEngineProfile.appID = ; // 从即构控制台获取的 appId
+zegoEngineProfile.scenario = ZegoScenario.HIGH_QUALITY_CHATROOM; // 该场景下摄像头默认关闭，视频通话需要在推流前调用 enableCamera(true) 开启摄像头
+zegoEngineProfile.application = getApplication();
+ZegoExpressEngine.createEngine(zegoEngineProfile, null);
+```
+</Step>
+</Steps>
+</div>
+
+### 通知业务后台开始通话
+
+可在客户端真实用户进入房间后立即通知业务后台开始通话，异步调用可加降低通话接通时间。业务后台收到开始通话通知后，使用与客户端相同的 roomID 及关联的 userID 和 streamID [创建智能体实例](/aiagent-server/quick-start#创建智能体实例)，这样智能体就能与真实用户在同一个房间内进行相互推拉流实现视频互动。
+
+<Warning title="注意">默认情况下一个账号下最多同时存在 10 个智能体实例，超过限制后创建智能体实例会失败，如需调整请联系 ZEGO 商务。</Warning>
+
+<Accordion title="通知业务后台的示例代码" defaultOpen="false">
+
+<Note title="说明">以下示例在通知业务后台开始通话时，并没有传递 roomID、userID、streamID 等参数，是因为本示例客户端与业务后台约定好了固定值。实际使用时，请根据业务需求传递对应的参数。</Note>
+
+```java
+// 通知业务后台开始通话
+private void start() {
+    RequestBody body = RequestBody.create("", MediaType.parse("application/json; charset=utf-8"));
+    // 后台在 /api/start-video 接口中实际调用 createAgentInstance 接口
+    // !mark
+    Request request = new Request.Builder().url(YOUR_SERVER_URL + "/api/start-video").post(body).build();
+
+    new OkHttpClient.Builder().build().newCall(request).enqueue(new Callback() {
+        @Override
+        public void onFailure(@NonNull Call call, @NonNull IOException e) {
+
+        }
+
+        @Override
+        public void onResponse(@NonNull Call call, @NonNull Response response) throws IOException {
+
+        }
+    });
+}
+```
+</Accordion>
+
+### 用户进入房间并推流
+
+确认录音与摄像头权限均已授予后，真实用户登录房间并开启摄像头推流。下面的 `loginRoom(...)` 即权限回调中调用的登录并推流方法：登录成功后开启摄像头并推送包含视频的流。
+
+<Note title="说明">
+在此场景下需要开启 AI 回声消除以获得更好的效果。
+</Note>
+
+登录用的 token 需要从您的业务后台获取，请参考 [使用 Token 鉴权](/real-time-video-android-java/communication/using-token-authentication)。
+
+<Note title="说明">
+请确保 roomID、userID、streamID 在一个 ZEGO APPID 下是唯一的。
+- roomID: 由用户自己定义生成规则,会用来登录 Express SDK 的房间。仅支持数字，英文字符 和 '~', '!', '@', '#', '$', '%', '^', '&', '*', '(', ')', '_', '+', '=', '-', '`', ';', '’', ',', '.', '\<', '\>', ''。如果需要与 Web SDK 互通，请不要使用 '%'。
+- userID: 长度不超过32字节。仅支持数字，英文字符 和 '~', '!', '@', '#', '$', '%', '^', '&', '*', '(', ')', '_', '+', '=', '-', '`', ';', '’', ',', '.', '\<', '\>', '\'。如果需要与 Web SDK 互通，请不要使用 '%'。
+- streamID: 长度不超过256字节。仅支持数字，英文字符 和 '-', '_'。
+</Note>
+
+<Warning title="注意">
+设置 `HIGH_QUALITY_CHATROOM` 后，摄像头默认处于关闭状态。视频通话必须在推流前调用 `enableCamera(true)` 开启摄像头，否则推送的流只包含音频。若只需要语音通话，请保持摄像头关闭，避免因启动视频采集与推流而产生额外的视频流量费用。
+</Warning>
+
+<Note title="说明">
+如需在客户端查看自己的画面，可调用 `startPreview` 启动本地预览；本地预览不是必须的。开启 `enableCamera(true)` 后，即使不调用 `startPreview`，AI 也能收到摄像头画面。
+</Note>
+
+```java 客户端登录房间并推流 {5,6,12-17,25,30,31,33}
+private void loginRoom(String userId, String userName, String token,
+    IZegoRoomLoginCallback callback) {
+    ZegoEngineConfig config = new ZegoEngineConfig();
+    HashMap<String, String> advanceConfig = new HashMap<String, String>();
+    advanceConfig.put("set_audio_volume_ducking_mode", "1");
+    advanceConfig.put("enable_rnd_volume_adaptive", "true");
+    config.advancedConfig = advanceConfig;
+    ZegoExpressEngine.setEngineConfig(config);
+    ZegoExpressEngine.getEngine().setRoomScenario(ZegoScenario.HIGH_QUALITY_CHATROOM);
+    ZegoExpressEngine.getEngine().setAudioDeviceMode(ZegoAudioDeviceMode.GENERAL);
+
+    ZegoExpressEngine.getEngine().enableAEC(true);
+    //开启 AI 回声消除
+    ZegoExpressEngine.getEngine().setAECMode(ZegoAECMode.AI_BALANCED);
+    ZegoExpressEngine.getEngine().enableAGC(true);
+    ZegoExpressEngine.getEngine().enableANS(true);
+    ZegoExpressEngine.getEngine().setANSMode(ZegoANSMode.MEDIUM);
+
+    ZegoRoomConfig roomConfig = new ZegoRoomConfig();
+    roomConfig.isUserStatusNotify = true;
+    roomConfig.token = token;  // 需要 token 鉴权，从您的业务后台获取
+
+    String roomId = "room_id_1";   // 自定义用来登录的房间的 Id，格式请参考说明
+    String userStreamID = "user_stream_id_1"; // 自定义用于推流的流 Id，格式请参考说明
+    ZegoExpressEngine.getEngine()
+        .loginRoom(roomId, new ZegoUser(userId, userName), roomConfig, (errorCode, extendedData) -> {
+            Timber.d(
+                "loginRoom() called with: errorCode = [" + errorCode + "], extendedData = [" + extendedData + "]");
+            if (errorCode == 0) {
+                // 视频通话需要开启摄像头
+                ZegoExpressEngine.getEngine().enableCamera(true);
+                // 登录成功以后推送包含视频的流
+                ZegoExpressEngine.getEngine().startPublishingStream(userStreamID);
+                // 设置麦克风静音状态，false 表示不静音，true 表示静音
+                ZegoExpressEngine.getEngine().muteMicrophone(false);
+            }
+            if (callback != null) {
+                callback.onRoomLoginResult(errorCode, extendedData);
+            }
+
+        });
+}
+```
+
+### 拉智能体流
+
+默认只有一个真实用户及智能体在同一个房间内，所以拉流时默认新增的就是智能体流。视频通话中智能体只回传音频，因此只需拉取纯音频流。
+
+```java 客户端拉智能体的流 {9-18}
+// 监听回调
+void setEventHandler() {
+    ZegoExpressEngine.getEngine().setEventHandler(new IZegoEventHandler() {
+        @Override
+        // 房间内其他用户推流/停止推流时，我们会在这里收到相应用户的音视频流增减的通知
+        public void onRoomStreamUpdate(String roomID, ZegoUpdateType updateType, ArrayList<ZegoStream> streamList, JSONObject extendedData) {
+            super.onRoomStreamUpdate(roomID, updateType, streamList, extendedData);
+            //当 updateType 为 ZegoUpdateType.ADD 时，代表有音视频流新增，此时我们可以调用 startPlayingStream 接口拉取该音视频流
+            if (updateType == ZegoUpdateType.ADD) {
+                ZegoStream stream = streamList.get(0);
+                // 默认新增是智能体流，直接拉取智能体的纯音频流
+                ZegoExpressEngine.getEngine().startPlayingStream(stream.streamID);
+            }
+        }
+    });
+}
+```
+
+恭喜你🎉！完成这一步骤后，您已经可以一边向智能体展示画面、一边用语音提问，智能体会结合抽帧画面和您的语音回答您的问题！
+
+### 退出房间结束通话
+
+客户端调用退出登录接口退出房间，并停止推拉流。同时通知业务后台本次通话结束。业务后台收到结束通话通知后会删除智能体实例，智能体实例会自动退出房间并停止推拉流。这样一次完整的互动就结束了。
+
+```java {4,15-16}
+// 通知业务后台结束通话
+private void stop() {
+    RequestBody body = RequestBody.create("", MediaType.parse("application/json; charset=utf-8"));
+    Request request = new Request.Builder().url(YOUR_SERVER_URL + "/api/stop").post(body).build();
+
+    new OkHttpClient.Builder().build().newCall(request).enqueue(new Callback() {
+        @Override
+        public void onFailure(@NonNull Call call, @NonNull IOException e) {
+
+        }
+
+        @Override
+        public void onResponse(@NonNull Call call, @NonNull Response response) throws IOException {
+            if (response.isSuccessful()) {
+                // 退出房间
+                ZegoExpressEngine.getEngine().logoutRoom();
+            }
+        }
+    });
+}
+
+```
+
+以上就是您实现与智能体进行实时视频互动的完整核心流程。
+
+## ZEGO Express SDK 最佳配置实践
+
+为了获得最佳的音频通话体验，建议按照以下最佳实践配置 ZEGO Express SDK。这些配置可以显著提升智能体语音交互的质量。
+
+**进房间前设置：**
+<div>
+- 开启传统音频 3A 处理（回声消除AEC、自动增益控制AGC、噪声抑制ANS）
+- 设置房间的使用场景为高品质语聊房场景，SDK 会针对不同的场景采取不同的优化策略
+- 设置音频设备模式为默认模式
+- 开启 AI 回声消除，提高回声消除效果（该功能需要联系 ZEGO 技术支持获取对应版本的 ZEGOExpress SDK）
+- 配置音量闪避，避免声音冲突
+- 启用播放音量自适应，提升用户体验
+- 启用适度的噪声抑制模式
+</div>
+
+```java
+ZegoEngineConfig config = new ZegoEngineConfig();
+HashMap<String, String> advanceConfig = new HashMap<String, String>();
+// 配置音量闪避，避免声音冲突
+advanceConfig.put("set_audio_volume_ducking_mode", "1");
+// 启用播放音量自适应
+advanceConfig.put("enable_rnd_volume_adaptive", "true");
+config.advancedConfig = advanceConfig;
+ZegoExpressEngine.setEngineConfig(config);
+//设置房间的使用场景为高品质语聊房场景
+ZegoExpressEngine.getEngine().setRoomScenario(ZegoScenario.HIGH_QUALITY_CHATROOM);
+// 设置音频设备模式  默认模式
+ZegoExpressEngine.getEngine().setAudioDeviceMode(ZegoAudioDeviceMode.GENERAL);
+// 开启传统音频 3A 处理
+ZegoExpressEngine.getEngine().enableAEC(true);
+ZegoExpressEngine.getEngine().enableAGC(true);
+ZegoExpressEngine.getEngine().enableANS(true);
+// 开启 AI 回声消除
+ZegoExpressEngine.getEngine().setAECMode(ZegoAECMode.AI_BALANCED);
+// 开启适度的噪声抑制模式
+ZegoExpressEngine.getEngine().setANSMode(ZegoANSMode.MEDIUM);
+```
+
+**视频相关设置：**
+
+视频通话场景下，可通过 `setVideoConfig` 设置采集分辨率、码率和帧率，以获得更清晰的画面。分辨率越高，带宽占用与抽帧处理开销越大，建议根据业务场景与网络状况权衡。
+
+```java
+// 设置视频采集配置，视频通话建议开启
+ZegoVideoConfig videoConfig = new ZegoVideoConfig(ZegoVideoConfigPreset.PRESET_720P);
+videoConfig.fps = 15;
+videoConfig.bitrate = 1500 * 1000;
+ZegoExpressEngine.getEngine().setVideoConfig(videoConfig);
+```
+
+## 其他优化建议
+
+<div>
+- **网络环境**：视频通话对上行带宽要求更高，建议使用稳定的 Wi-Fi 或 4G/5G 网络；弱网环境下可适当降低推流分辨率与帧率
+- **画面光线**：保证摄像头取景范围内光线充足，避免逆光、过暗和大幅晃动，有利于智能体识别画面内容
+- **权限申请**：在进入房间前完成摄像头与录音权限申请，避免推流失败或只推送音频
+- **抽帧间隔**：合理设置 `SnapshotConfig.Interval`，间隔越小画面更新越及时，但 Token 与算力消耗越大
+- **生命周期管理**：页面进入后台或通话结束时及时调用 `enableCamera(false)` 关闭摄像头，避免持续占用摄像头并产生额外流量
+- **设备兼容性**：在低端机型上建议适当降低分辨率与码率，避免因编码性能不足导致画面卡顿
+</div>
+
+## 监听回调
+
+<Warning title="注意">由于 LLM 和 TTS 等参数比较多且复杂，在接入测试过程中容易因为参数配置错误导致的智能体不回答或者不说话等各种异常问题。我们强烈建议您在接入测试过程中监听回调，并根据回调信息快速排查问题。</Warning>
+
+<Card title="接收回调" href="/aiagent-server/callbacks/receiving-callback" target="_blank">
+点击查看监听回调指引。监听回调中 Event 为 Exception 的事件。通过 Data.Code 和 Data.Message 可以快速定位问题。
+</Card>

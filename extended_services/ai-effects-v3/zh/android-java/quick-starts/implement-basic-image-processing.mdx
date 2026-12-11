@@ -10,10 +10,11 @@
 
 ## 前提条件
 
-- [Android Studio](https://developer.android.com/studio) xxx 或以上版本。
-- JDK 17 或以上版本。
+- [Android Studio](https://developer.android.com/studio)，使用可运行交付包 Gradle 工程的版本。
+- JDK 17。
 - Android SDK 35 或以上版本。
-- Android 8.0（API 26）或以上版本且支持 OpenGL ES 3.1 的设备或模拟器（推荐使用真机）。
+- SDK 的最低 Android 版本以交付包内清单为准。标准交付包标注 Android 7.0（API 24）。
+- 美颜效果需要 Android 8.0（API 26）或以上版本及 OpenGL ES 3.1，推荐使用真机验证。Android 7.x 或设备缺少 OpenGL ES 3.1 时，SDK 可返回原帧直通实例，详见 [Android 直通状态](../error-codes.mdx#android-passthrough)。
 - 已获取 AI 美颜功能授权，详情见 [在线鉴权](./online-authentication.mdx)。
 
 ## 集成 SDK
@@ -46,9 +47,20 @@
 解压 SDK，将 `SDK/ZegoEffects.aar` 放入应用模块的 `app/libs`。
 
 
-解压后的 SDK 目录结构如下：
-```tree
+解压后的交付包目录结构如下。
 
+```text
+ZegoEffects-Android-版本/
+├── SDK/
+│   ├── ZegoEffects.aar
+│   └── SIMDe-LICENSE.txt
+├── Demo/
+│   └── Android/
+├── Docs/
+│   └── 接口文档.md
+├── README.md
+├── version.json
+└── SHA256SUMS
 ```
 
 </Step>
@@ -93,33 +105,28 @@ AAR 随包提供 SDK 所需的消费者混淆配置。若应用另有代码压�
 
 ## 导入资源和模型
 
-默认模型和资源已内置 ，为实现美颜、美型、美妆、背景分割和人脸检测等功能，ZegoEffects SDK 在处理过程中加载对应的模型和资源。
+默认模型和资源已内置，为实现美颜、美型、美妆、背景分割和人脸检测等功能，ZegoEffects SDK 在处理过程中加载对应的模型和资源。
 
 ### 实现流程
 
 <Steps>
 <Step title="获取资源和模型">
 
-在 [下载 SDK 和 Demo](../downloads.mdx) 获取 ZegoEffects SDK。默认模型、效果资源和着色器已经封装在 AAR 中各 ABI 的 `libZegoEffects.so`中。
+在 [下载 SDK 和 Demo](../downloads.mdx) 获取 ZegoEffects SDK。默认模型、效果资源和着色器已经封装在 AAR 中各 ABI 的 `libZegoEffects.so` 中。
 
 <Note title="说明">
 默认模型与资源随 SDK 提供，初始化时由 SDK 自动加载。
 </Note>
 
 </Step>
-<Step title="指定路径">
+<Step title="选择内置效果或准备背景文件">
 
-使用自定义滤镜、美妆或替换背景时，准备完整素材并指定路径。对于放在 App assets 的自定义素材，先复制到应用可读取的文件系统目录，再传入**绝对路径**。背景模块所需的内置文件由 SDK 自动准备。
-
-</Step>
-<Step title="拷贝资源到手机目录下">
-
-如素材放在 `assets` 中，先拷贝到应用私有目录。包内默认模型由 SDK 管理。
+使用 SDK 提供的枚举选择内置滤镜和美妆。替换背景时提供应用可读取的本地文件绝对路径。
 
 </Step>
 <Step title="加载资源和模型">
 
-默认资源随 SDK 初始化。自定义素材按 [滤镜](../guides/filters.mdx)、[美妆](../guides/makeups.mdx) 和 [背景分割](../guides/background-segmentation.mdx) 中的步骤加载。
+默认资源随 SDK 初始化。滤镜、美妆和背景的设置分别见[滤镜](../guides/filters.mdx)、[美妆](../guides/makeups.mdx)和[背景分割](../guides/background-segmentation.mdx)。
 
 </Step>
 </Steps>
@@ -132,7 +139,8 @@ AAR 随包提供 SDK 所需的消费者混淆配置。若应用另有代码压�
 | 人脸检测及关键点模型 | 人脸检测、美型和美妆定位 | SDK 内置 |
 | 人像分割模型 | 人物与背景分离 | SDK 内置 |
 | 肤色预设 | 肤色调整 | SDK 内置，按预设标识选择 |
-| 滤镜、美妆及背景素材 | 自定义效果 | 应用按功能传入素材路径 |
+| 滤镜、美妆 | 调色和上妆 | SDK 内置，按枚举选款 |
+| 自定义背景 | 背景替换 | 应用传入文件绝对路径 |
 
 
 
@@ -191,72 +199,109 @@ AAR 随包提供 SDK 所需的消费者混淆配置。若应用另有代码压�
 </Steps>
 
 
-## 实现步骤
+<a id="实现步骤"></a>
+
+## 使用步骤
+
+### API 调用时序
+
+创建调用返回实例后即可注册错误回调并初始化。SDK 在后台进行在线鉴权，最终失败或超时后透传原帧。
+
+```mermaid
+sequenceDiagram
+    participant App as Android 应用
+    participant SDK as ZegoEffects SDK
+    App->>SDK: create(appID, appSign, context)
+    SDK-->>App: 返回实例，后台进行在线鉴权
+    App->>SDK: setEventHandler
+    Note over App,SDK: 鉴权最终失败通过 onError 通知
+    App->>SDK: initEnv(width, height)
+    App->>SDK: setSmoothParam / enableSmooth
+    loop 逐帧处理
+        alt RGB 或 YUV 内存帧
+            App->>SDK: processImageBufferRGB 或 processImageBufferYUV
+            SDK-->>App: 写回输入缓冲区
+        else Texture2D 或 OES 纹理
+            App->>SDK: processTexture
+            SDK-->>App: 返回供预览或推流的纹理 ID
+        end
+    end
+    App->>SDK: uninitEnv
+    App->>SDK: destroy
+```
 
 ### 1. 创建 Effects 对象
 
-调用 [ZegoEffects.create](@create-callback) 的回调重载，在主线程接收鉴权结果。 详情见 [在线鉴权](./online-authentication.mdx)。
+<Steps>
+<Step title="配置设备档位（可选）">
+
+需要指定设备档位时，在创建前调用 `setAdvancedConfig`。默认模型和效果资源随 SDK 交付。详见[配置设备性能等级](../guides/configure-device-performance-levels.mdx)。
+
+</Step>
+<Step title="创建实例并注册回调">
+
+调用 [create](../client-sdk/api-reference/class.mdx#create)，传入 AppID、AppSign 和应用上下文。可在主线程调用。首次调用会同步加载原生库、准备缓存等资源，建议在业务后台线程创建以减少卡顿。获得实例后立即调用 [setEventHandler](../client-sdk/api-reference/class.mdx#seteventhandler)，通过 `onError` 接收鉴权错误。详见[在线鉴权](./online-authentication.mdx)。
+
+```java
+ZegoEffects effects = ZegoEffects.create(appId, appSign, applicationContext);
+if (effects == null) {
+    return;
+}
+effects.setEventHandler(new ZegoEffectsEventHandler() {
+    @Override
+    public void onError(ZegoEffects instance, int code, String desc) {
+        android.util.Log.w("Effects", "SDK error: " + code);
+    }
+});
+```
+
+`ZegoEffects` 位于 `im.zego.effects`，`ZegoEffectsEventHandler` 位于 `im.zego.effects.callback`。后续示例中的参数类从 `im.zego.effects.entity` 导入，枚举从 `im.zego.effects.enums` 导入。
+
+</Step>
+</Steps>
 
 ### 2. 初始化 Effects 对象
 
+<Steps>
+<Step title="初始化处理环境">
 
-初始化的宽高使用实际输入尺寸。持续处理视频时只创建和初始化一次。
+使用待处理图像的实际宽高调用 [initEnv](../client-sdk/api-reference/class.mdx#initenv)。对于内存帧，可复用应用已有的后台处理线程，按顺序初始化、处理帧和释放。同一路视频复用实例和处理环境。处理纹理时，在绑定目标 EGLContext 的 GL 线程初始化。
 
+```java
+effects.initEnv(width, height);
+```
 
-环境就绪后开启所需效果并设置强度，例如磨皮。更多参数见 [美颜](../guides/face-beautification.mdx)。
+</Step>
+<Step title="开启所需效果">
 
+例如，调用 [setSmoothParam](../client-sdk/api-reference/class.mdx#setsmoothparam) 将磨皮强度设为 50，再调用 [enableSmooth](../client-sdk/api-reference/class.mdx#enablesmooth) 开启磨皮。其他效果见[美颜](../guides/face-beautification.mdx)、[美型](../guides/shape-retouch.mdx)和[背景分割](../guides/background-segmentation.mdx)。
+
+```java
+ZegoEffectsSmoothParam smooth = new ZegoEffectsSmoothParam();
+smooth.intensity = 50;
+effects.setSmoothParam(smooth);
+effects.enableSmooth(true);
+```
+
+</Step>
+</Steps>
 
 ### 3. 处理图像
 
-以下示例以 BGRA32 图像内存为例。纹理处理方式见后续步骤。
+| 输入类型 | 像素或纹理格式 | 处理接口 |
+| --- | --- | --- |
+| RGB 内存帧 | BGRA32、RGBA32 | [processImageBufferRGB](../client-sdk/api-reference/class.mdx#processimagebufferrgb) |
+| YUV 内存帧 | I420、YV12、NV12、NV21 | [processImageBufferYUV](../client-sdk/api-reference/class.mdx#processimagebufferyuv) |
+| GLES 纹理 | Texture2D、OES | [processTexture](../client-sdk/api-reference/class.mdx#processtexture) |
+
+每收到一帧 BGRA32 数据，在后台图像处理线程调用以下代码。`bgra` 为可写的 `byte[]`，处理结果写回该数组。首次鉴权期间 SDK 可能返回原帧，继续提交后续帧即可。
 
 ```java
-import android.content.Context;
-import im.zego.effects.ZegoEffects;
-import im.zego.effects.callback.ZegoEffectsEventHandler;
-import im.zego.effects.entity.ZegoEffectsSmoothParam;
-import im.zego.effects.entity.ZegoEffectsVideoFrameParam;
-import im.zego.effects.enums.ZegoEffectsVideoFrameFormat;
-import java.util.concurrent.Executor;
-
-final class EffectsExample {
-    // worker 为应用提供的后台串行执行器。bgra 由任务独占到处理结束。
-    static void process(Context context, long appId, String appSign, Executor worker,
-                        byte[] bgra, int width, int height) {
-        ZegoEffects.create(appId, appSign, context, (effects, authCode) -> {
-            if (authCode != 0 || effects == null) {
-                if (effects != null) worker.execute(effects::destroy);
-                android.util.Log.w("Effects", "Create result: " + authCode);
-                return;
-            }
-            worker.execute(() -> {
-                try {
-                    effects.setEventHandler(new ZegoEffectsEventHandler() {
-                        @Override
-                        public void onError(ZegoEffects instance, int code, String desc) {
-                            android.util.Log.w("Effects", "Effects error: " + code);
-                        }
-                    });
-                    effects.initEnv(width, height);
-                    ZegoEffectsSmoothParam smooth = new ZegoEffectsSmoothParam();
-                    smooth.intensity = 50;
-                    effects.setSmoothParam(smooth);
-                    effects.enableSmooth(true);
-
-                    ZegoEffectsVideoFrameParam frame = new ZegoEffectsVideoFrameParam();
-                    frame.width = width;
-                    frame.height = height;
-                    frame.format = ZegoEffectsVideoFrameFormat.BGRA32;
-                    effects.processImageBufferRGB(bgra, bgra.length, frame);
-                    // 在此处消费当前缓冲区。
-                } finally {
-                    effects.uninitEnv();
-                    effects.destroy();
-                }
-            });
-        });
-    }
-}
+ZegoEffectsVideoFrameParam frame = new ZegoEffectsVideoFrameParam();
+frame.width = width;
+frame.height = height;
+frame.format = ZegoEffectsVideoFrameFormat.BGRA32;
+effects.processImageBufferRGB(bgra, bgra.length, frame);
 ```
 
 #### 处理 Texture2D 纹理图像
@@ -306,13 +351,22 @@ int outputTexture = effects.processTexture(oesTexture, param);
 
 #### 处理 YUV 图像
 
-使用 `processImageBufferYUV`。I420／YV12 使用三个平面，NV12／NV21 使用两个平面。输入宽高为正偶数，使用紧密排列的可写平面，SDK 从各缓冲区当前位置读写。
+I420、YV12 使用三个平面，NV12、NV21 使用两个平面，输入宽高均须为正偶数。按格式顺序传入紧密排列的可写 `ByteBuffer[]` 及各平面的有效字节数。SDK 从各缓冲区当前位置读写，并保持调用方的 `position`。
 
 
 ### 4. 释放资源
 
-停止输入并等待已提交的处理任务结束后，再释放处理环境及 SDK 实例。使用 Electron RTC 插件时，先在所属通道注销插件。
+停止输入并等待已提交的处理任务结束后，再释放处理环境及 SDK 实例。使用纹理时，在原 GL 线程及原 EGLContext 中释放。
 
+```java
+effects.uninitEnv();
+effects.destroy();
+```
+
+
+## 结合 Express SDK
+
+在 Express 的自定义视频前处理中选择 `GL_TEXTURE_2D`，注册 `IZegoCustomVideoProcessHandler`。收到 `onCapturedUnprocessedTextureData` 后，在当前 GL 线程上初始化 Effects 并调用 `processTexture`，再通过 `sendCustomVideoProcessedTextureData` 提交返回的纹理 ID 和对应帧的时间戳。停止处理时，在原 EGLContext 中释放处理环境。
 
 ## 相关文档
 

@@ -1,0 +1,402 @@
+---
+date: "2026-12-03"
+---
+# 快速发起视频通话
+
+本文档用于说明如何在 Web 端快速集成客户端 SDK（ZEGO Express SDK）并实现与智能体进行视频互动。与[快速发起语音通话](./quick-start.mdx)相比，视频通话主要有两点差异：
+
+- 业务后台创建智能体实例时，需要通过 `InputModalityConfig` 开启多模态输入，智能体才能结合用户视频画面进行回复。
+- 客户端除了采集并推送用户音频，还需要采集并推送用户视频流，并处理浏览器摄像头权限。
+
+## 前提条件
+
+- 已在 [ZEGO 控制台](https://console.zego.im/) 创建项目，并获取有效的 AppID 和接入服务器地址（`server`）。`server` 可在控制台对应项目的「项目信息」中获取，详情请参考 [控制台 - 项目信息](/console/project-info)。
+- 已从 [下载 SDK 及 Demo](./introduction/download.mdx) 页面下载针对 AI Agent 优化的 ZEGO Express SDK（推荐 3.11.0-aiagent.187），并集成到您的项目中，详情请参考[集成 SDK](/real-time-voice-web/quick-start/integrating-sdk)。
+- 已按 [业务后台快速开始指引](/aiagent-server/quick-start) 集成了 AI Agent 相关视频通话的服务端 API。
+- 已确认注册智能体时配置的 LLM 支持图片输入（例如 `qwen3.8-flash`）。
+
+<Warning title="注意">
+必须使用[下载 SDK 及 Demo](./introduction/download.mdx)页面提供的针对 AI Agent 优化的 ZEGO Express SDK（推荐使用 ZEGO Express SDK 3.11.0-aiagent.187（AI Agent 优化版）），否则无法正常显示字幕。
+</Warning>
+
+## 示例代码
+
+以下是接入实时互动 AI Agent API 的业务后台示例代码，您可以参考示例代码来实现自己的业务逻辑。
+
+<CardGroup cols={2}>
+<Card title="业务后台示例代码" href="https://github.com/ZEGOCLOUD/ai_agent_quick_start_server" target="_blank">
+包含最基本的获取 ZEGO Token、注册智能体、创建智能体实例、删除智能体实例等能力。
+</Card>
+</CardGroup>
+
+以下是客户端示例代码，您可以参考示例代码来实现自己的业务逻辑。
+
+<CardGroup cols={2}>
+<Card title="Web 客户端示例代码" href="https://github.com/ZEGOCLOUD/ai_agent_quick_start/tree/master/web" target="_blank">
+包含最基本的登录、推流、拉流、退出房间等能力。
+</Card>
+</CardGroup>
+
+## 整体业务流程
+
+1. 服务端，参考[业务后台快速开始](/aiagent-server/quick-start)文档跑通业务后台示例代码，部署好业务后台
+    - 接入实时互动 AI Agent API 管理智能体。
+    - 创建智能体实例时开启多模态输入，使智能体能够识别用户视频画面。
+2. 客户端，跑通示例代码
+    - 通过业务后台创建和管理智能体。
+    - 集成 ZEGO Express SDK 完成实时音视频通信，并在推流时带上摄像头视频。
+
+完成以上两个步骤后即可实现将智能体加入房间并与真实用户进行视频互动。
+
+```mermaid
+sequenceDiagram
+    participant 客户端
+    participant 业务后台
+    participant AI Agent 后台
+
+    业务后台->>业务后台: 注册智能体
+    业务后台->>AI Agent 后台: 注册智能体
+    AI Agent 后台-->>业务后台: 智能体信息
+
+    客户端->>业务后台: 通知业务后台开始通话
+    业务后台->>AI Agent 后台: 创建智能体实例（开启 InputModalityConfig）
+    AI Agent 后台->>AI Agent 后台: 智能体登录房间并推流、拉用户音视频流、按间隔抽帧
+    AI Agent 后台-->>业务后台:响应
+    业务后台-->>客户端:响应
+
+    客户端->业务后台: 请求 Token
+    业务后台-->>客户端: Token
+
+    客户端->>客户端: 初始化 ZEGO Express SDK 后登录房间，采集摄像头并推送音视频流
+
+    客户端->>客户端: 用户拉智能体流
+
+    客户端->>业务后台: 通知业务后台停止通话
+    业务后台->>AI Agent 后台: 删除智能体实例
+    AI Agent 后台-->>业务后台:响应
+    业务后台-->>客户端:响应
+
+    客户端->>客户端: 用户停止推流并退出房间
+```
+
+## 核心能力实现
+
+### 集成 ZEGO Express SDK
+
+请参考 [集成 SDK > 使用包管理器自动集成](/real-time-voice-web/quick-start/integrating-sdk) 使用 npm 集成针对 AI Agent 优化的 ZEGO Express SDK 版本。集成 SDK 后按以下步骤初始化 ZegoExpressEngine。
+
+1. 实例化 ZegoExpressEngine
+
+2. 检查系统要求（WebRTC 支持、麦克风权限与摄像头权限）
+
+```javascript
+import { ZegoExpressEngine } from "zego-express-engine-webrtc";
+
+const appID = 1234567; // 从即构控制台获取
+const server = "xxx"; // 从即构控制台获取
+
+// 实例化 ZegoExpressEngine 传入 appId 和 server 等配置
+const zg = new ZegoExpressEngine(appID, server);
+
+// 检查系统要求
+const checkSystemRequirements = async () => {
+  // 检测是否支持 WebRTC
+  const rtcSup = await zg.checkSystemRequirements("webRTC");
+  if (!rtcSup.result) {
+    // 浏览器不支持 WebRTC
+    return false;
+  }
+  // 检测是否开启麦克风权限
+  const micSup = await zg.checkSystemRequirements("microphone");
+  if (!micSup.result) {
+    // 未开启麦克风权限
+    return false;
+  }
+  // 检测是否开启摄像头权限，视频通话必须开启
+  const cameraSup = await zg.checkSystemRequirements("camera");
+  if (!cameraSup.result) {
+    // 未开启摄像头权限
+    return false;
+  }
+  return true;
+};
+checkSystemRequirements();
+```
+
+### 通知业务后台开始通话
+
+可在客户端真实用户进入房间后立即通知业务后台开始通话，异步调用可降低通话接通时间。业务后台收到开始通话通知后，使用与客户端相同的 roomID 及关联的 userID 和 streamID [创建智能体实例](/aiagent-server/quick-start#创建智能体实例)，这样智能体就能与真实用户在同一个房间内进行相互推拉流实现视频互动。
+
+<Warning title="注意">默认情况下一个账号下最多同时存在 10 个智能体实例，超过限制后创建智能体实例会失败，如需调整请联系 ZEGO 商务。</Warning>
+
+<Accordion title="通知业务后台的示例代码" defaultOpen="false">
+
+<Note title="说明">以下示例在通知业务后台开始通话时，并没有传递 roomID、userID、streamID 等参数，是因为本示例客户端与业务后台约定好了固定值。实际使用时，请根据业务需求传递对应的参数。</Note>
+
+```javascript
+// 通知业务后台开始通话
+async function startCall() {
+  try {
+    // 后台在 /api/start-video 接口中实际调用 createAgentInstance 接口，并携带 InputModalityConfig 配置
+    const response = await fetch(`${YOUR_SERVER_URL}/api/start-video`, {
+      // YOUR_SERVER_URL 为您的业务后台地址
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+    });
+
+    const data = await response.json();
+    console.log("开始通话结果:", data);
+    return data;
+  } catch (error) {
+    console.error("开始通话失败:", error);
+    throw error;
+  }
+}
+```
+
+</Accordion>
+
+### 用户进入房间并推送视频流
+
+真实用户登录房间后，创建包含摄像头视频的本地流并推流。
+
+登录用的 token 需要从您的业务后台获取，请参考 [使用 Token 鉴权](/real-time-video-web/communication/using-token-authentication)。
+
+<Note title="说明">
+请确保 roomID、userID、streamID 在一个 ZEGO APPID 下是唯一的。
+- roomID: 由用户自己定义生成规则,会用来登录 Express SDK 的房间。仅支持数字，英文字符 和 '~', '!', '@', '#', '$', '%', '^', '&', '*', '(', ')', '_', '+', '=', '-', '`', ';', '’', ',', '.', '\<', '\>', ''。如果需要与 Web SDK 互通，请不要使用 '%'。
+- userID: 长度不超过32字节。仅支持数字，英文字符 和 '~', '!', '@', '#', '$', '%', '^', '&', '*', '(', ')', '_', '+', '=', '-', '`', ';', '’', ',', '.', '\<', '\>', '\'。如果需要与 Web SDK 互通，请不要使用 '%'。
+- streamID: 长度不超过256字节。仅支持数字，英文字符 和 '-', '_'。
+</Note>
+
+<Warning title="注意">
+浏览器采集摄像头需要用户授权，且页面必须运行在 HTTPS 环境（`localhost` 除外），否则无法获取摄像头权限。建议在进入房间前先调用 `checkSystemRequirements("camera")` 检查摄像头权限，并在用户触发（例如点击按钮）后再创建流，以满足浏览器的自动播放与授权策略。
+</Warning>
+
+```javascript 客户端登录房间并推送视频流 {16-21,23-24}
+const userId = ""; // 登录 ZEGO Express SDK 房间用户ID
+const roomId = ""; // RTC 房间 ID
+const userStreamId = ""; // 用户推流 ID
+// 在模块级声明本地流，便于 enterRoom 与 stopCall 共享同一个实例
+let localStream = null;
+async function enterRoom() {
+  try {
+    // 生成 RTC Token
+    const token = await Api.getToken();
+    // 登录房间
+    await zg.loginRoom(roomId, token, {
+      userID: userId,
+      userName: "",
+    });
+
+    // 创建本地流，开启摄像头视频与麦克风音频
+    localStream = await zg.createZegoStream({
+      camera: {
+        video: true,
+        audio: true,
+      },
+    });
+    if (localStream) {
+      // 推送包含视频的本地流
+      await zg.startPublishingStream(userStreamId, localStream);
+    }
+  } catch (error) {
+    console.error("进入房间失败:", error);
+    throw error;
+  }
+}
+enterRoom();
+```
+
+<Note title="说明">
+如需在客户端查看自己的画面，可将本地流渲染到页面元素上实现本地预览，例如调用 `localStream.playVideo(...)`；本地预览不是必须的。开启摄像头（`camera.video: true`）创建本地流并推流后，即使不做本地预览，AI 也能收到摄像头画面。
+</Note>
+
+### 拉智能体流
+
+默认只有一个真实用户及智能体在同一个房间内，所以拉流时默认新增的就是智能体流。
+
+```javascript 客户端拉智能体的流
+// 监听远端流更新事件
+function setupEvent() {
+  zg.on("roomStreamUpdate", async (roomID, updateType, streamList) => {
+    if (updateType === "ADD" && streamList.length > 0) {
+      try {
+        for (const stream of streamList) {
+          // 拉智能体流
+          const mediaStream = await zg.startPlayingStream(stream.streamID);
+          if (!mediaStream) return;
+          const remoteView = await zg.createRemoteStreamView(mediaStream);
+          if (remoteView) {
+            // 这里需要页面上有个 id 为 remoteSteamView 的容器接收智能体流
+            remoteView.play("remoteSteamView", {
+              enableAutoplayDialog: false,
+            });
+          }
+        }
+      } catch (error) {
+        console.error("拉流失败:", error);
+      }
+    }
+  });
+}
+```
+
+### 退出房间结束通话
+
+客户端调用退出登录接口退出房间，并停止推拉流。同时通知业务后台本次通话结束。业务后台收到结束通话通知后会删除智能体实例，智能体实例会自动退出房间并停止推拉流。这样一次完整的互动就结束了。
+
+```javascript
+// 通知业务后台结束通话
+async function stopCall() {
+  try {
+    const response = await fetch(`${YOUR_SERVER_URL}/api/stop`, {
+      // YOUR_SERVER_URL 为您的业务后台地址
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+    });
+
+    const data = await response.json();
+    console.log("结束通话结果:", data);
+
+    // 停止推流、销毁本地流并退出房间（localStream 为模块级变量，需先判空）
+    if (localStream) {
+      zg.stopPublishingStream(userStreamId);
+      zg.destroyStream(localStream);
+      localStream = null;
+    }
+    zg.logoutRoom(roomId);
+
+    return data;
+  } catch (error) {
+    console.error("结束通话失败:", error);
+    throw error;
+  }
+}
+stopCall();
+```
+
+恭喜你🎉！完成以上步骤后，您就可以向智能体展示画面并提问，智能体会结合视频抽帧画面与语音内容回答您的问题。
+
+## ZEGO Express SDK 最佳配置实践
+
+为了获得最佳的音视频通话体验，建议按照以下最佳实践配置 ZEGO Express SDK。这些配置可以显著提升智能体音视频交互的质量。
+
+<div>
+- 开启传统音频 3A 处理（回声消除 AEC、自动增益控制 AGC、噪声抑制 ANS）
+- 设置房间的使用场景为高品质语聊房场景，SDK 会针对不同的场景采取不同的优化策略
+- 配置音量闪避，避免声音冲突
+- 创建本地流时显式开启摄像头视频（`camera.video: true`），并根据业务需要设置视频分辨率与帧率
+- 推流时，设置推流参数配置自动切换为可用的 `videoCodec`
+</div>
+
+```javascript
+// 引入必要的模块
+import { ZegoExpressEngine } from "zego-express-engine-webrtc";
+import { VoiceChanger } from "zego-express-engine-webrtc/voice-changer";
+
+// 引入音量闪避插件包，请使用 3.11.0-aiagent.187 版本
+import { AudioRendererManager } from "/AudioRendererManager/AudioRendererManager";
+import { MediaElementRenderer } from "/AudioRendererManager/mediaElementRenderer";
+
+// 加载音频处理模块，需要在 new ZegoExpressEngine 前调用
+ZegoExpressEngine.use(VoiceChanger);
+
+// 实例化 ZegoExpressEngine，设置房间的使用场景为高品质语聊房场景
+const zg = new ZegoExpressEngine(appid, server, { scenario: 7 });
+
+// 传统音频 3A 处理，SDK 默认开启
+
+// 创建本地媒体流，开启摄像头视频与麦克风音频
+const localStream = await zg.createZegoStream({
+  camera: {
+    video: true,
+    audio: true,
+  },
+});
+
+// 开启音量闪避
+zg.callExperimentalAPI({
+  method: "enableVolumeDucking",
+  params: {
+    localStream,
+    enable: true,
+  },
+});
+
+// 将播放器传入音量闪避插件包
+let renderer;
+zg.callExperimentalAPI({ method: "getAudioContext" }).then((ac) => {
+  const audioMgr = AudioRendererManager.create(ac);
+  // 获取播放器元素
+  const audio = document.querySelector("audio");
+  renderer = audioMgr.getMediaElementRenderer(audio);
+});
+
+// 注册音量闪避更新回调
+zg.callExperimentalAPI({ method: "onVolumeDuckingUpdate", params: {} });
+zg.on("recvExperimentalAPI", (result) => {
+  const { method, content } = result;
+  if (method === "onVolumeDuckingUpdate") {
+    console.warn("onVolumeDuckingUpdate", content.gain);
+    // 设置智能体流音量为回调返回的 content.gain，假设 remoteView 为你在步骤 拉智能体流 时创建的 remoteView
+    remoteView.setVolume(content.gain * 100); // volume 取值范围 [0,100]
+    // 设置播放器音量为回调返回的 content.gain
+    renderer.setVolume(content.gain * 100); // volume 取值范围 [0,100]
+  }
+});
+
+// 推送本地媒体流，需要设置自动切换为可用的 videoCodec
+await zg.startPublishingStream(userStreamId, localStream, {
+  enableAutoSwitchVideoCodec: true,
+});
+
+// 检查系统要求
+async function checkSystemRequirements() {
+  // 检测是否支持 WebRTC
+  const rtcSupport = await zg.checkSystemRequirements("webRTC");
+  if (!rtcSupport.result) {
+    console.error("浏览器不支持 WebRTC");
+    return false;
+  }
+
+  // 检测麦克风权限
+  const micSupport = await zg.checkSystemRequirements("microphone");
+  if (!micSupport.result) {
+    console.error("未获得麦克风权限");
+    return false;
+  }
+
+  // 检测摄像头权限，视频通话必须开启
+  const cameraSupport = await zg.checkSystemRequirements("camera");
+  if (!cameraSupport.result) {
+    console.error("未获得摄像头权限");
+    return false;
+  }
+
+  return true;
+}
+```
+
+## 其他优化建议
+
+<div>
+- **浏览器兼容性**：推荐使用 Chrome、Firefox、Safari 等现代浏览器的最新版本；视频通话前请先验证浏览器对摄像头采集的支持情况
+- **网络环境**：确保网络连接稳定，建议使用有线网络或信号良好的 Wi-Fi，视频推流对上行带宽要求更高
+- **音视频设备**：使用质量较好的麦克风、摄像头和扬声器
+- **页面优化**：避免在同一页面运行过多 JavaScript 任务，可能会影响音视频处理性能
+- **HTTPS 环境**：在生产环境中使用 HTTPS 协议，以确保获取麦克风和摄像头权限
+- **成本控制**：视频通话会产生额外的视频采集、推流和抽帧处理费用，请根据业务需要合理设置抽帧间隔（`SnapshotConfig.Interval`），并在不需要视频时关闭摄像头
+</div>
+
+## 监听回调
+
+<Warning title="注意">由于 LLM 和 TTS 等参数比较多且复杂，在接入测试过程中容易因为参数配置错误导致的智能体不回答或者不说话等各种异常问题。我们强烈建议您在接入测试过程中监听回调，并根据回调信息快速排查问题。</Warning>
+
+<Card title="接收回调" href="/aiagent-server/callbacks/receiving-callback" target="_blank">
+点击查看监听回调指引。监听回调中 Event 为 Exception 的事件。通过 Data.Code 和 Data.Message 可以快速定位问题。
+</Card>

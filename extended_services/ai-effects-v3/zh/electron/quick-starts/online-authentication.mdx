@@ -1,53 +1,29 @@
 # 在线鉴权
 
-- - -
-
-## 功能概述
-
-ZegoEffects SDK 通过 AppID 和 AppSign 启动在线鉴权，由 SDK 获取并缓存 License。
-
-鉴权文件 License 绑定平台、版本、功能及有效期。
-
-**鉴权实现原理**
-
-1. 应用向 SDK 提供项目授权信息，SDK 根据平台生成授权请求。
-2. ZEGO 鉴权服务验证项目配置并下发 License。SDK 校验并缓存 License，按授权状态处理后续续期。
-3. 应用在首次鉴权成功后初始化处理环境。
-
-<Warning title="注意">
-AppSign、授权信息和许可证内容应通过受控渠道提供，避免泄露引发安全风险。
-</Warning>
+ZegoEffects SDK 使用 AppID 和 AppSign 进行在线鉴权，自动获取、校验和缓存 License，并处理续期。
 
 ## 前提条件
 
-先在 [ZEGO 控制台](https://console.zego.im) 创建项目，并联系 ZEGO 开通 ZegoEffects 服务，获取 AppID 和对应的 AppSign。
+在 [ZEGO 控制台](https://console.zego.im) 创建项目，联系 ZEGO 开通 AI 美颜服务，获取对应的 AppID 和 AppSign。请通过受控渠道提供 AppSign，避免写入日志或提交到版本库。
 
-## 实现在线鉴权
 
-### 1. 提供授权参数
+## 创建实例并监听错误
 
-将 AppID、AppSign 及平台所需配置传入在线创建入口。
+在加载 ZEGO Express 引擎的同一进程创建 Effects 实例。 `cacheDir` 使用应用私有、可写的绝对路径。macOS 使用 `enableReporting: false`，Windows 可按需配置。
 
 ```js
+const { ZegoEffects } = require('zego-effects-sdk');
+
 const effects = await ZegoEffects.create({
   auth: { type: 'online', appId, appSign, cacheDir },
 });
+effects.on('error', ({ code, operation }) => {
+  console.warn('Effects SDK error', code, operation);
+});
 ```
 
-等待 Promise 成功后初始化，失败时从异常读取错误码。需要先准备视频链路时，可使用 `createEarly` 并等待 `whenReady()`。
+Promise 成功表示实例已交付。实例创建失败由 Promise 拒绝报告，后台鉴权失败通过 `error` 事件报告。请在取得实例后立即注册监听。
 
-### 2. 取得鉴权结果
+## 后续步骤
 
-SDK 完成首次鉴权后返回状态。返回成功后可继续初始化。网络或授权异常时，请参见 [常见错误码](../error-codes.mdx)。
-
-<Note title="说明">
-应用也可以使用单独取得的许可证。调用 `ZegoEffects.create` 时传入 `{ auth: { type: "license", license } }`，并等待创建结果。
-</Note>
-
-### 3. 初始化 Effects 对象
-
-在成功的结果通知后，于业务处理线程初始化并提交图像。在销毁实例或更换处理环境前，先停止输入并等待已提交的处理任务结束。
-
-## 相关文档
-
-[实现图像处理 - 结合实时音视频 Express SDK](./implement-basic-image-processing.mdx)
+取得实例并注册错误回调后，在业务处理线程继续[实现图像处理](./implement-basic-image-processing.mdx)。首次鉴权等待期间可提交帧，最终失败或超时后 SDK 透传原帧。排查失败原因请参见[常见错误码](../error-codes.mdx)。

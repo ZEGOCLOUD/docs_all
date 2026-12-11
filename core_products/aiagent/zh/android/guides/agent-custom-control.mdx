@@ -9,6 +9,7 @@ date: "2026-06-29"
 
 - **主动调用 TTS**：让智能体用语音朗读一段文本，适合播报固定话术（如欢迎语、提醒等）。
 - **主动调用 LLM**：给智能体一段文本，让其基于 LLM 推理并回复，适合需要结合上下文的主动发言场景。
+- **主动调用音频**：让智能体直接播报一段 WAV 音频，适合播放业务侧已生成的欢迎语、提示音等。
 - **打断智能体**：立即打断智能体当前正在进行的 TTS/LLM 流程。
 - **控制聆听**：在对讲机模式下，控制智能体开始或停止聆听指定用户。
 
@@ -33,6 +34,7 @@ date: "2026-06-29"
 
 - `sendAgentInstanceTTS`
 - `sendAgentInstanceLLM`
+- `sendAgentInstanceAudio`
 - `interruptAgentInstance`
 - `startListening`
 - `stopListening`
@@ -419,19 +421,20 @@ Android、iOS和 Flutter 端的 `user_list`，Web 端的 `toUserIDList`，均为
 
 |字段-100px | 类型 | 描述|
 | --- | --- | --- |
-| Action | String | 操作类型，如 `SendAgentInstanceTTS`、`SendAgentInstanceLLM`、`InterruptAgentInstance`、`StartListening`、`StopListening`。请参考 [Action](#action) |
+| Action | String | 操作类型，如 `SendAgentInstanceTTS`、`SendAgentInstanceLLM`、`SendAgentInstanceAudio`、`InterruptAgentInstance`、`StartListening`、`StopListening`。请参考 [Action](#action) |
 | Seq | String | 业务链路追踪标识，由客户端生成，需保证同房间多用户/多端场景下唯一。推荐格式 `user_id:device_id:local_seq`。在 onRecvExperimentalAPI 将原样返回。|
 | Params | Object | 各 Action 对应的参数。请参考 [Params](#params) |
 
 
 ###### Action
 
-callExperimentalAPI 接口的 msg_content 参数中，JSON 字符串的 Params 字段如下。客户端通过房间信令支持以下 5 类控制能力：
+callExperimentalAPI 接口的 msg_content 参数中，JSON 字符串的 Params 字段如下。客户端通过房间信令支持以下控制能力：
 
 | Action | 能力描述 | 对应服务端接口 |
 | --- | --- | --- |
 | `SendAgentInstanceTTS` | 主动调用 TTS，让智能体朗读一段文本。 | [自定义调用 TTS](/aiagent-server/api-reference/agent-instance-control/send-agent-instance-tts) |
 | `SendAgentInstanceLLM` | 主动调用 LLM，让智能体基于文本推理并回复。 | [自定义调用 LLM](/aiagent-server/api-reference/agent-instance-control/send-agent-instance-llm) |
+| `SendAgentInstanceAudio` | 主动播报音频，让智能体直接播报指定音频文件。 | [主动播报音频](/aiagent-server/api-reference/agent-instance-control/send-agent-instance-audio) |
 | `InterruptAgentInstance` | 打断智能体，停止当前 TTS/LLM 流程。 | [打断智能体实例](/aiagent-server/api-reference/agent-instance-control/interrupt-agent-instance) |
 | `StartListening` | 智能体开始聆听指定用户。 | [智能体开始聆听](/aiagent-server/api-reference/agent-instance-control/start-listening) |
 | `StopListening` | 智能体结束聆听指定用户。 | [智能体结束聆听](/aiagent-server/api-reference/agent-instance-control/stop-listening) |
@@ -531,6 +534,33 @@ callExperimentalAPI 接口的 msg_content 参数中，JSON 字符串的 Params �
 }
 ```
 </CodeGroup>
+
+</Tab>
+<Tab title="SendAgentInstanceAudio">
+
+主动播报音频，让智能体直接播报指定的音频文件。
+
+**参数**
+
+| 参数 | 类型 | 是否必选 | 描述 |
+| --- | --- | --- | --- |
+| AudioUrl | String | 是 | 音频文件的 URL，用于驱动智能体播报。仅支持 `http` / `https` 协议，仅支持 WAV 格式（非压缩 WAV，8/16/24/32 位整数 PCM 或 32 位 IEEE 浮点；采样率 8000、16000、24000、32000、44100、48000 Hz，单声道或双声道）。文件大小需大于 0，默认上限为 10 MiB。 |
+| Priority | String | 否 | 任务优先级，默认为 `Medium`。可选值：`Low`、`Medium`、`High`。 |
+| SamePriorityOption | String | 否 | 相同优先级时的打断策略，默认为 `ClearAndInterrupt`。可选值：`ClearAndInterrupt`、`Enqueue`。 |
+
+**请求示例**
+
+```json
+{
+    "Action": "SendAgentInstanceAudio",
+    "Seq": "client_A:web_01:1",
+    "Params": {
+        "AudioUrl": "https://example.com/audio/welcome.wav",
+        "Priority": "Medium",
+        "SamePriorityOption": "ClearAndInterrupt"
+    }
+}
+```
 
 </Tab>
 <Tab title="InterruptAgentInstance">
@@ -783,9 +813,9 @@ zg.on('recvExperimentalAPI', (payload) => {
 </Tabs>
 
 
-### 注意事项
+## 注意事项
 
-#### Web 端与原生端协议差异
+### Web 端与原生端协议差异
 
 | 差异点 | Android / iOS 原生端 | Web 端 |
 | --- | --- | --- |
@@ -794,7 +824,7 @@ zg.on('recvExperimentalAPI', (payload) => {
 | 房间 ID 字段 | `room_id` | `roomID` |
 | 接收方列表字段 | `user_list` | `toUserIDList` |
 
-#### 链路追踪与重发去重
+### 链路追踪与重发去重
 
 - `Seq` 由客户端按 `user_id:device_id:local_seq` 格式生成。
 - 客户端按 `Seq` 维护请求表，对同一 `Seq` 的多个响应只处理第一个有效响应。

@@ -9,9 +9,8 @@ C 结构体、句柄和回调。
 | 名称 | 名称 |
 | --- | --- |
 | [zef_handle](#zef_handle) | [zego_effects_acne_removing_param](#zego_effects_acne_removing_param) |
-| [zego_effects_clarity_param](#zego_effects_clarity_param) | [zego_effects_skin_color_param](#zego_effects_skin_color_param) |
+| — | [zego_effects_skin_color_param](#zego_effects_skin_color_param) |
 | [zego_effects_ext_process_result](#zego_effects_ext_process_result) | [zego_effects_ext_auth_config](#zego_effects_ext_auth_config) |
-| [zego_effects_ext_frame_stats](#zego_effects_ext_frame_stats) | [zego_effects_ext_log_config](#zego_effects_ext_log_config) |
 | [zego_effects_advanced_config](#zego_effects_advanced_config) | [zego_effects_eyes_brightening_param](#zego_effects_eyes_brightening_param) |
 | [zego_effects_face_narrowing_param](#zego_effects_face_narrowing_param) | [zego_effects_face_lifting_param](#zego_effects_face_lifting_param) |
 | [zego_effects_filter_param](#zego_effects_filter_param) | [zego_effects_long_chin_param](#zego_effects_long_chin_param) |
@@ -29,7 +28,8 @@ C 结构体、句柄和回调。
 | [zego_effects_blur_param](#zego_effects_blur_param) | [zego_effects_whiten_param](#zego_effects_whiten_param) |
 | [zego_effects_chroma_key_param](#zego_effects_chroma_key_param) | [zego_effects_rect](#zego_effects_rect) |
 | [zego_effects_face_detection_result](#zego_effects_face_detection_result) | [zego_effects_on_error](#zego_effects_on_error) |
-| [zego_effects_on_face_detection_result](#zego_effects_on_face_detection_result) | [zego_effects_ext_auth_result_callback](#zego_effects_ext_auth_result_callback) |
+| [zego_effects_on_face_detection_result](#zego_effects_on_face_detection_result) | — |
+
 
 ## zef_handle
 
@@ -52,20 +52,6 @@ struct zego_effects_acne_removing_param { int intensity; };
 | 名称 | 类型 | 描述 |
 | --- | --- | --- |
 | `intensity` | `int` | 强度范围为 [0, 100]，默认值为 90。 |
-
-## zego_effects_clarity_param
-
-祛痘祛斑，[0~100]
-
-```c
-struct zego_effects_clarity_param       { int intensity; };
-```
-
-### 属性
-
-| 名称 | 类型 | 描述 |
-| --- | --- | --- |
-| `intensity` | `int` | 强度范围为 [0, 100]，默认值为 0。 |
 
 ## zego_effects_skin_color_param
 
@@ -95,7 +81,7 @@ struct zego_effects_ext_process_result {
 
 ## zego_effects_ext_auth_config
 
-在线入口返回 0 表示鉴权已启动， 通过 get_auth_status 等待返回 0 再 init_env；等待期间禁止处理图像。 cache_dir 为应用私有可写 UTF-8 路径；同进程同时开启上报的实例须使用相同 app 身份和目录。 enable_reporting: 0 关闭、1 开启；不记录 app_sign/许可证。Windows x64 和 macOS 支持在线传输；macOS 的 enable_reporting 必须为 0。
+在线入口返回 0 表示实例已交付。随后注册错误回调，首次鉴权失败通过回调通知。调用前设置 `struct_size`，`cache_dir` 使用应用私有、可写的 UTF-8 路径。Windows 的 `enable_reporting` 可取 0 或 1，macOS 使用 0。
 
 ```c
 struct zego_effects_ext_auth_config {
@@ -109,44 +95,6 @@ struct zego_effects_ext_auth_config {
     __attribute__((aligned(8)))
 #endif
     const char *bundle_id;
-};
-```
-
-## zego_effects_ext_frame_stats
-
-帧处理统计，时间单位为微秒。调用前设置 struct_size，未执行的项目为 0。
-
-```c
-struct zego_effects_ext_frame_stats {
-    unsigned int struct_size;
-    unsigned int face_count;
-    long long total_us;                /* process_* 调用总耗时 */
-    long long upload_us;               /* 内存帧上传 */
-    long long preprocess_us;           /* 预处理耗时 */
-    long long inference_us;            /* 推理耗时 */
-    long long wait_perception_us;      /* 感知等待耗时 */
-    long long render_gpu_us;           /* GPU 渲染耗时 */
-    long long readback_us;             /* 输出读回耗时 */
-    long long graph_wait_us;           /* 渲染等待耗时 */
-    /* 会话尚未处理帧时以下字段为 0 */
-    unsigned int ready;                /* 1：已有上一帧会话统计；0：未就绪 */
-    unsigned int perception_frame_count; /* 已完成感知的帧数 */
-    unsigned int perception_dropped_frames; /* 异步感知跳过的帧数 */
-};
-```
-
-## zego_effects_ext_log_config
-
-客户诊断日志。初始化前配置；0=Error,1=Warn,2=Info,3=Debug,4=Trace。 file_path=NULL 使用默认路径；空串关闭文件输出。0 大小/数量采用 8MiB/10 文件。 SDK 不记录 license、appSign、图像像素或原始关键点。 返回 0 成功，否则 ZEGO 错误码。字符串路径由调用线程持有，下一次同线程调用前有效。
-
-```c
-struct zego_effects_ext_log_config {
-    unsigned int struct_size;
-    const char *file_path;
-    int level;
-    unsigned long long max_file_bytes;
-    unsigned int max_files;
-    int console;
 };
 ```
 
@@ -536,17 +484,13 @@ struct zego_effects_makeup_param {
 
 ## zego_effects_video_frame_param
 
-视频帧详细参数
+处理 RGB 或 YUV 内存帧时，先将结构体初始化为零，再设置下列字段。
 
-```c
-struct zego_effects_video_frame_param {
-    int width;
-    int height;
-    enum zego_effects_video_frame_format format;
-    enum zego_effects_texture_format texture_format;
-    float tran_matrix[16];
-};
-```
+| 字段 | 说明 |
+| --- | --- |
+| `width` | 输入宽度，单位为像素。 |
+| `height` | 输入高度，单位为像素。 |
+| `format` | 输入的[像素格式](./enum.mdx#zego_effects_video_frame_format)。 |
 
 ## zego_effects_big_eyes_param
 
@@ -646,7 +590,7 @@ struct zego_effects_face_detection_result {
 
 调用 SDK 函数出现异常时，会通过该回调提示详细的异常信息
 
-回调在发生错误的调用线程或 SDK 工作线程执行；同实例回调可能并发。 可在回调中查询状态或调用初始化和处理接口。 回调内应避免无条件重复失败调用；desc 仅在本次回调期间有效。 注册前发生的普通错误不补发，可通过扩展诊断接口查询最近错误。 未实现接口每次调用均通知不支持；无效句柄无法通知实例回调。
+回调在发生错误的调用线程或 SDK 工作线程执行；同实例回调可能并发。 可在回调中查询状态或调用初始化和处理接口。 回调内应避免无条件重复失败调用；desc 仅在本次回调期间有效。 注册前发生的普通错误不补发，首次鉴权失败将在注册回调后补发。 无效句柄无法通知实例回调。
 
 - 参数 `error_code`。引擎错误码（包括 zego_effects_ext.h 中的扩展错误码）
 
@@ -662,12 +606,4 @@ typedef void (*zego_effects_on_error)(zef_handle effects, int error_code, const 
 
 ```c
 typedef void (*zego_effects_on_face_detection_result)( zef_handle handle, struct zego_effects_face_detection_result *results, int result_size);
-```
-
-## zego_effects_ext_auth_result_callback
-
-在线创建结果通知：回调在 SDK 工作线程执行，可能早于创建函数返回。 创建成功启动后回调一次，code=0 表示授权有效。创建同步返回非 0 时没有回调。 在回调中仅保存结果或投递业务线程任务，不要销毁实例或阻塞等待业务线程。 user_data 必须保持有效，直到 destroy 返回；destroy 等待正在执行的回调，取消尚未通知的结果。 收到成功后，在业务处理线程调用 init_env；失败时显示错误并销毁实例。 callback 不得为空。
-
-```c
-typedef void (ZEF_CALL *zego_effects_ext_auth_result_callback)(zef_handle handle, int code, void *user_data);
 ```

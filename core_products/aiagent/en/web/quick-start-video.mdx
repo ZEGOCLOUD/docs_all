@@ -1,0 +1,402 @@
+---
+date: "2026-12-03"
+---
+# Quick Start Video Call
+
+This document explains how to quickly integrate the client SDK (ZEGO Express SDK) on the Web and achieve video interaction with an AI agent. Compared with [Quick Start Voice Call](./quick-start.mdx), a video call differs in two ways:
+
+- When creating an agent instance, the business backend must enable multimodal input via `InputModalityConfig` so that the agent can respond based on the user's video frames.
+- In addition to capturing and publishing the user's audio, the client must also capture and publish the user's video stream and handle browser camera permissions.
+
+## Prerequisites
+
+- Create a project in the [ZEGOCLOUD Console](https://console.zegocloud.com/), and obtain its valid AppID and `server` (access server address). The `server` can be obtained from the "Project Info" of the corresponding project in the console. For more details, please refer to Admin Console doc [How to view project info](https://www.zegocloud.com/docs/console/project-info).
+- Download the ZEGO Express SDK optimized for AI Agent from the [Download SDK and Demo](./introduction/download.mdx) page (recommended version 3.11.0-aiagent.187) and integrate it into your project. For details, see [Integrate the SDK](https://www.zegocloud.com/docs/real-time-voice-web/quick-start/integrating-sdk).
+- You have deployed your server to call [ZEGOCLOUD AI Agent video call server APIs](/aiagent-server/quick-start) (you can refer to the server example code).
+- The LLM configured when registering the agent supports image input (for example, `qwen3.8-flash`).
+
+<Warning title="Warning">
+You must use the ZEGO Express SDK version optimized for AI Agent (we recommend using ZEGO Express SDK 3.11.0-aiagent.187 (AI Agent optimized version)) from the [Download SDK and Demo](./introduction/download.mdx) page, otherwise subtitles will not display properly.
+</Warning>
+
+## Sample Codes
+
+The following is the example code for the business backend that integrates the real-time interactive AI Agent API. You can refer to the example code to implement your own business logic.
+
+<CardGroup cols={2}>
+<Card title="Business Backend Example Code" href="https://github.com/ZEGOCLOUD/ai_agent_quick_start_server" target="_blank">
+Includes the basic capabilities of obtaining ZEGOCLOUD Token, registering AI Agent, creating AI Agent instances, and deleting AI Agent instances.
+</Card>
+</CardGroup>
+
+Below are the client sample codes. You can refer to these sample codes to implement your own business logic.
+
+<CardGroup cols={2}>
+<Card title="Web Client Sample Code" href="https://github.com/ZEGOCLOUD/ai_agent_quick_start/tree/master/web" target="_blank">
+Web client sample code. It includes basic capabilities such as logging into and out of RTC rooms, and publishing and playing streams.
+</Card>
+</CardGroup>
+
+## Overall Business Process
+
+1. Server side: Follow the [Server Quick Start](/aiagent-server/quick-start) guide to run the server sample code and deploy your server
+    - Integrate ZEGOCLOUD AI Agent APIs to manage AI agents.
+    - Enable multimodal input when creating an agent instance so that the agent can recognize the user's video frames.
+2. Client side: Run the sample code
+    - Create and manage AI agents through your server.
+    - Integrate ZEGO Express SDK for real-time audio and video communication, and publish the camera video along with the local stream.
+
+After completing these two steps, you can add an AI agent to a room for real-time video interaction with real users.
+
+```mermaid
+sequenceDiagram
+    participant Client
+    participant Your Server
+    participant ZEGOCLOUD AI Agent Server
+
+    Your Server->>Your Server: Register an AI agent
+    Your Server->>ZEGOCLOUD AI Agent Server: Register an AI agent
+    ZEGOCLOUD AI Agent Server-->>Your Server: Response
+
+    Client->>Your Server: Notify server to start call
+    Your Server->>ZEGOCLOUD AI Agent Server: Create an AI agent instance (with InputModalityConfig)
+    ZEGOCLOUD AI Agent Server->>ZEGOCLOUD AI Agent Server: The AI agent logs into the room, publishes a stream, plays the user's audio/video stream, and captures video frames at intervals
+    ZEGOCLOUD AI Agent Server-->>Your Server: Response
+    Your Server-->>Client: Response
+
+    Client->Your Server: Request Token
+    Your Server-->>Client: Token
+
+    Client->>Client: Initialize ZEGO Express SDK, log in to the room, capture the camera and publish the audio/video stream
+
+    Client->>Client: User plays the AI agent stream
+
+    Client->>Your Server: Notify server to stop call
+    Your Server->>ZEGOCLOUD AI Agent Server: Delete the AI agent instance
+    ZEGOCLOUD AI Agent Server-->>Your Server: Response
+    Your Server-->>Client: Response
+
+    Client->>Client: User stops publishing the stream and exits the room
+```
+
+## Core Capability Implementation
+
+### Integrate ZEGO Express SDK
+
+Please refer to [Integrate the SDK > Integrate with a package manager](https://www.zegocloud.com/docs/real-time-voice-web/quick-start/integrating-sdk) to integrate the ZEGO Express SDK version optimized for AI Agent via npm. After integrating the SDK, initialize ZegoExpressEngine as follows.
+
+1. Instantiate ZegoExpressEngine
+
+2. Check system requirements (WebRTC support, microphone permission, and camera permission)
+
+```javascript
+import { ZegoExpressEngine } from "zego-express-engine-webrtc";
+
+const appID = 1234567; // Obtain from ZEGOCLOUD Console
+const server = "xxx"; // Obtain from ZEGOCLOUD Console
+
+// Instantiate ZegoExpressEngine with appID and server configurations
+const zg = new ZegoExpressEngine(appID, server);
+
+// Check system requirements
+const checkSystemRequirements = async () => {
+  // Detect WebRTC support
+  const rtcSup = await zg.checkSystemRequirements("webRTC");
+  if (!rtcSup.result) {
+    // Browser does not support WebRTC
+    return false;
+  }
+  // Detect microphone permission status
+  const micSup = await zg.checkSystemRequirements("microphone");
+  if (!micSup.result) {
+    // Microphone permission is not granted
+    return false;
+  }
+  // Detect camera permission status, which is required for video calls
+  const cameraSup = await zg.checkSystemRequirements("camera");
+  if (!cameraSup.result) {
+    // Camera permission is not granted
+    return false;
+  }
+  return true;
+};
+checkSystemRequirements();
+```
+
+### Notify Your Server to Start Call
+
+You can notify your server to start the call immediately after the real user enters the room on the client side. Asynchronous calls can help reduce call connection time. After receiving the start call notification, your server [creates an AI agent instance](/aiagent-server/quick-start#create-agent-instance) using the same roomID and the associated userID and streamID, so that the AI agent can interact with real users in the same room through mutual stream publishing and playing.
+
+<Warning title="Note">By default, each account can have at most 10 AI agent instances. If the limit is exceeded, the creation of an AI agent instance will fail. If you need to adjust this limit, please contact ZEGOCLOUD Technical Support.</Warning>
+
+<Accordion title="Sample Code for Notifying Your Server" defaultOpen="false">
+
+<Note title="Note">In the following example, roomID, userID, streamID and other parameters are not passed when notifying your server to start the call because fixed values have been agreed between the client and your server in this example. In actual use, please pass the real parameters according to your business requirements.</Note>
+
+```javascript
+// Notify your server to start the call
+async function startCall() {
+  try {
+    // The server calls createAgentInstance in the /api/start-video endpoint with the InputModalityConfig
+    const response = await fetch(`${YOUR_SERVER_URL}/api/start-video`, {
+      // YOUR_SERVER_URL is the address of your server
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+    });
+
+    const data = await response.json();
+    console.log("Start call result:", data);
+    return data;
+  } catch (error) {
+    console.error("Failed to start call:", error);
+    throw error;
+  }
+}
+```
+
+</Accordion>
+
+### User Logs In to the Room and Publishes a Video Stream
+
+After a real user logs in to the room, create a local stream containing the camera video and publish the stream.
+
+The token used for login needs to be obtained from your server; please refer to [Using Token Authentication](https://www.zegocloud.com/docs/real-time-video-web/communication/using-token-authentication).
+
+<Note title="Note">
+Please ensure that the roomID, userID, and streamID are unique under one ZEGOCLOUD APPID.
+- roomID: Generated by the user according to their own rules, it will be used to log in to the Express SDK room. Only numbers, English characters, and '~', '!', '@', '#', '$', '%', '^', '&', '*', '(', ')', '_', '+', '=', '-', '`', ';', ''', ',', '.', '\<', '\>', '\' are supported. If interoperability with the Web SDK is required, do not use '%'.
+- userID: Length should not exceed 32 bytes. Only numbers, English characters, and '~', '!', '@', '#', '$', '%', '^', '&', '*', '(', ')', '_', '+', '=', '-', '`', ';', ''', ',', '.', '\<', '\>', '\' are supported. If interoperability with the Web SDK is required, do not use '%'.
+- streamID: Length should not exceed 256 bytes. Only numbers, English characters, and '-', '_' are supported.
+</Note>
+
+<Warning title="Warning">
+Browser camera capturing requires user authorization, and the page must be served over HTTPS (`localhost` excluded); otherwise, the camera permission cannot be obtained. It is recommended to call `checkSystemRequirements("camera")` before entering the room, and to create the stream only after a user gesture (for example, clicking a button) to comply with browser autoplay and permission policies.
+</Warning>
+
+```javascript title="Client login to room and publish a video stream" {16-21,23-24}
+const userId = ""; // User ID for logging in to the ZEGO Express SDK room
+const roomId = ""; // RTC Room ID
+const userStreamId = ""; // User stream push ID
+// Declare the local stream at module scope so that enterRoom and stopCall share the same instance
+let localStream = null;
+async function enterRoom() {
+  try {
+    // Generate RTC Token
+    const token = await Api.getToken();
+    // Login to room
+    await zg.loginRoom(roomId, token, {
+      userID: userId,
+      userName: "",
+    });
+
+    // Create a local stream with camera video and microphone audio enabled
+    localStream = await zg.createZegoStream({
+      camera: {
+        video: true,
+        audio: true,
+      },
+    });
+    if (localStream) {
+      // Publish the local stream containing video
+      await zg.startPublishingStream(userStreamId, localStream);
+    }
+  } catch (error) {
+    console.error("Failed to enter room:", error);
+    throw error;
+  }
+}
+enterRoom();
+```
+
+<Note title="Note">
+To view your own video on the client, you can render the local stream in a page element for local preview, for example by calling `localStream.playVideo(...)`; local preview is optional. After creating the local stream with the camera enabled (`camera.video: true`) and publishing it, the AI agent receives the camera video even if you do not play any local preview.
+</Note>
+
+### Play the AI Agent Stream
+
+By default, there is only one real user and one AI agent in the same room, so any new stream added is assumed to be the AI agent stream.
+
+```javascript title="Client request to play the AI agent stream"
+// Listen to remote stream update events
+function setupEvent() {
+  zg.on("roomStreamUpdate", async (roomID, updateType, streamList) => {
+    if (updateType === "ADD" && streamList.length > 0) {
+      try {
+        for (const stream of streamList) {
+          // Play the AI agent stream
+          const mediaStream = await zg.startPlayingStream(stream.streamID);
+          if (!mediaStream) return;
+          const remoteView = await zg.createRemoteStreamView(mediaStream);
+          if (remoteView) {
+            // A container with the id 'remoteSteamView' is required on the page to receive the AI agent stream
+            remoteView.play("remoteSteamView", {
+              enableAutoplayDialog: false,
+            });
+          }
+        }
+      } catch (error) {
+        console.error("Failed to pull stream:", error);
+      }
+    }
+  });
+}
+```
+
+### Exit the Room and End the Call
+
+The client calls the logout interface to exit the room and stops publishing and playing streams. At the same time, it notifies your server to end the call. After receiving the end call notification, your server deletes the AI agent instance, and the AI agent instance automatically exits the room and stops publishing and playing streams. This completes a full interaction.
+
+```javascript
+// Notify your server to end the call
+async function stopCall() {
+  try {
+    const response = await fetch(`${YOUR_SERVER_URL}/api/stop`, {
+      // YOUR_SERVER_URL is the address of your server
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+    });
+
+    const data = await response.json();
+    console.log("End call result:", data);
+
+    // Stop publishing, destroy the local stream, and log out of the room (localStream is a module-level variable and must be null-checked)
+    if (localStream) {
+      zg.stopPublishingStream(userStreamId);
+      zg.destroyStream(localStream);
+      localStream = null;
+    }
+    zg.logoutRoom(roomId);
+
+    return data;
+  } catch (error) {
+    console.error("Failed to end call:", error);
+    throw error;
+  }
+}
+stopCall();
+```
+
+Congratulations🎉! After completing the above steps, you can show something to the AI agent and ask questions, and the agent will answer based on the captured video frames and your voice.
+
+## Best Practices for ZEGO Express SDK Configuration
+
+To achieve the best audio and video call experience, it is recommended to configure the ZEGO Express SDK according to the following best practices. These configurations can significantly improve the quality of AI agent audio and video interactions.
+
+<div>
+- Enable traditional audio 3A processing (Acoustic Echo Cancellation AEC, Automatic Gain Control AGC, and Noise Suppression ANS)
+- Set the room usage scenario to High Quality Chatroom, as the SDK adopts different optimization strategies for different scenarios
+- Configure volume ducking to avoid sound conflicts
+- Explicitly enable camera video (`camera.video: true`) when creating the local stream, and set the video resolution and frame rate as required by your business
+- When publishing streams, configure the publishing parameters to automatically switch to an available `videoCodec`
+</div>
+
+```javascript
+// Import necessary modules
+import { ZegoExpressEngine } from "zego-express-engine-webrtc";
+import { VoiceChanger } from "zego-express-engine-webrtc/voice-changer";
+
+// Import the volume ducking plugin package. Use version 3.11.0-aiagent.187
+import { AudioRendererManager } from "/AudioRendererManager/AudioRendererManager";
+import { MediaElementRenderer } from "/AudioRendererManager/mediaElementRenderer";
+
+// Load the audio processing module, which must be called before new ZegoExpressEngine
+ZegoExpressEngine.use(VoiceChanger);
+
+// Instantiate ZegoExpressEngine and set the room usage scenario to High Quality Chatroom
+const zg = new ZegoExpressEngine(appid, server, { scenario: 7 });
+
+// Traditional audio 3A processing is enabled by default in the SDK
+
+// Create a local media stream with camera video and microphone audio enabled
+const localStream = await zg.createZegoStream({
+  camera: {
+    video: true,
+    audio: true,
+  },
+});
+
+// Enable volume ducking
+zg.callExperimentalAPI({
+  method: "enableVolumeDucking",
+  params: {
+    localStream,
+    enable: true,
+  },
+});
+
+// Pass the player into the volume ducking plugin package
+let renderer;
+zg.callExperimentalAPI({ method: "getAudioContext" }).then((ac) => {
+  const audioMgr = AudioRendererManager.create(ac);
+  // Get the audio element
+  const audio = document.querySelector("audio");
+  renderer = audioMgr.getMediaElementRenderer(audio);
+});
+
+// Register the volume ducking update callback
+zg.callExperimentalAPI({ method: "onVolumeDuckingUpdate", params: {} });
+zg.on("recvExperimentalAPI", (result) => {
+  const { method, content } = result;
+  if (method === "onVolumeDuckingUpdate") {
+    console.warn("onVolumeDuckingUpdate", content.gain);
+    // Set the agent stream volume to content.gain returned by the callback. Assume remoteView is the remoteView created in the "Play the AI Agent Stream" step.
+    remoteView.setVolume(content.gain * 100); // volume range [0,100]
+    // Set the player volume to content.gain returned by the callback
+    renderer.setVolume(content.gain * 100); // volume range [0,100]
+  }
+});
+
+// Publish the local media stream and set automatic switching to an available videoCodec
+await zg.startPublishingStream(userStreamId, localStream, {
+  enableAutoSwitchVideoCodec: true,
+});
+
+// Check system requirements
+async function checkSystemRequirements() {
+  // Check WebRTC support
+  const rtcSupport = await zg.checkSystemRequirements("webRTC");
+  if (!rtcSupport.result) {
+    console.error("Browser does not support WebRTC");
+    return false;
+  }
+
+  // Check microphone permission
+  const micSupport = await zg.checkSystemRequirements("microphone");
+  if (!micSupport.result) {
+    console.error("Microphone permission not granted");
+    return false;
+  }
+
+  // Check camera permission, which is required for video calls
+  const cameraSupport = await zg.checkSystemRequirements("camera");
+  if (!cameraSupport.result) {
+    console.error("Camera permission not granted");
+    return false;
+  }
+
+  return true;
+}
+```
+
+## Additional Optimization Recommendations
+
+<div>
+- **Browser Compatibility**: Use the latest versions of modern browsers such as Chrome, Firefox, and Safari; before a video call, verify that the browser supports camera capturing
+- **Network Environment**: Ensure a stable network connection. A wired network or a Wi-Fi network with good signal is recommended, as video publishing requires higher uplink bandwidth
+- **Audio and Video Devices**: Use high-quality microphones, cameras, and speakers
+- **Page Optimization**: Avoid running too many JavaScript tasks on the same page, which may affect audio and video processing performance
+- **HTTPS Environment**: Use HTTPS in the production environment to ensure microphone and camera permissions can be obtained
+- **Cost Control**: Video calls incur additional costs for video capturing, stream publishing, and frame processing. Set an appropriate frame capturing interval (`SnapshotConfig.Interval`) and turn off the camera when video is not needed
+</div>
+
+## Listen for Callbacks
+
+<Warning title="Note">Due to the large number of parameters for LLM and TTS, it is easy to cause various abnormal problems such as the AI agent not answering or not speaking during the test process due to parameter configuration errors. We strongly recommend that you listen for callbacks during the test process and quickly troubleshoot problems based on the callback information.</Warning>
+
+<Card title="Receive Callback" href="/aiagent-server/callbacks/receiving-callback" target="_blank">
+Click to view the guide for listening to callbacks. The events with Event as Exception can be quickly located through Data.Code and Data.Message.
+</Card>
