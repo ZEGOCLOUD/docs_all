@@ -54,6 +54,60 @@
 
 4. 将 `SDK/bin/x64` 中的全部 DLL（包括随包提供的 VC++ 运行库）复制到应用 EXE 同级目录，并随应用一起分发。
 
+### 使用 CMake 集成（可选）
+
+安装 CMake 3.20 或更高版本，以及包含 C++ 桌面开发工具的 Visual Studio。新建 `CMakeLists.txt` 和 `main.c`，将解压得到的 `SDK` 目录放在同一级。SDK 在其他位置时，可在配置命令中通过 `-DZEGO_EFFECTS_SDK_DIR="<SDK 目录>"` 指定。
+
+`CMakeLists.txt`
+
+```cmake
+cmake_minimum_required(VERSION 3.20)
+project(EffectsExample LANGUAGES C)
+
+set(ZEGO_EFFECTS_SDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/SDK" CACHE PATH
+    "Path to the extracted ZegoEffects SDK directory")
+
+add_executable(effects_example main.c)
+target_compile_options(effects_example PRIVATE $<$<C_COMPILER_ID:MSVC>:/utf-8>)
+target_include_directories(effects_example PRIVATE "${ZEGO_EFFECTS_SDK_DIR}/include")
+target_link_libraries(effects_example PRIVATE "${ZEGO_EFFECTS_SDK_DIR}/lib/x64/ZegoEffects.lib")
+
+add_custom_command(TARGET effects_example POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" -E copy_directory
+        "${ZEGO_EFFECTS_SDK_DIR}/bin/x64"
+        "$<TARGET_FILE_DIR:effects_example>"
+    VERBATIM
+)
+```
+
+MSVC 使用 `/utf-8` 读取 SDK 头文件。构建后，CMake 会将运行时 DLL 复制到可执行文件所在目录。
+
+`main.c`
+
+```c
+#include <stdio.h>
+#include "zego_effects.h"
+
+int main(void) {
+    const char *version = zego_effects_get_version();
+    if (!version || !*version) {
+        return 1;
+    }
+    puts(version);
+    return 0;
+}
+```
+
+在项目目录运行以下 PowerShell 命令。示例使用 Visual Studio 2019，请按实际安装版本选择生成器。
+
+```powershell
+cmake -S . -B build -G "Visual Studio 16 2019" -A x64
+cmake --build build --config Release
+.\build\Release\effects_example.exe
+```
+
+程序打印 SDK 版本号后，可按下文[使用步骤](#实现步骤)接入在线鉴权和图像处理。
+
 ## 导入资源和模型
 
 为实现美颜、美型、美妆、背景分割和人脸检测等功能，ZegoEffects SDK 在处理过程中加载对应的模型和资源。
@@ -93,30 +147,16 @@
 | 滤镜、美妆 | 调色和上妆 | SDK 内置，按枚举选款 |
 | 自定义背景 | 背景替换 | 应用传入文件绝对路径 |
 
-## 运行示例源码
+<a id="运行示例源码"></a>
+<a id="run-demo"></a>
 
-<Steps>
-<Step title="添加 SDK 资源">
+## 运行体验 Demo
 
-完整解压 ZIP。直接体验时保持 `Demo/x64` 中的运行库和素材与可执行文件的相对位置。
+Windows 交付包中的体验 Demo 仅包含可执行文件和运行资源。完整解压 ZIP，保持 `Demo/x64` 中的文件目录结构，打开 `Demo/x64/ZegoEffectsDemo.exe`。
 
-</Step>
-<Step title="使用 IDE 打开项目">
+在 Demo 中填写适用于 Windows 的 AppID 和 AppSign，启动后选择图片、视频或摄像头，调节磨皮强度并与原画面对比。
 
-如需从源码验证，在 Visual Studio 中新建 x64 C/C++ 控制台项目并 [集成 SDK](#集成-sdk)。将 [实现图像处理](#使用步骤) 的最小示例加入项目。
-
-</Step>
-<Step title="配置鉴权信息">
-
-准备适用于 Windows 的 AppID 和 AppSign。示例函数接收在线配置。图形 Demo 可通过 `--auth-config` 或 `FX_AUTH_CONFIG` 指定本机授权 JSON 文件。
-
-</Step>
-<Step title="编译运行">
-
-输入一帧紧密排列的 BGRA 图像与真实宽高，编译运行示例并检查输出。也可打开 `Demo/x64/ZegoEffectsDemo.exe`，选择图片、视频或摄像头后开启磨皮。
-
-</Step>
-</Steps>
+如需自己编译验证，请在 Visual Studio 中新建 x64 C/C++ 控制台项目，按[集成 SDK](#集成-sdk)配置依赖，并参考下文[使用步骤](#实现步骤)中的最小处理示例。
 
 <a id="实现步骤"></a>
 
