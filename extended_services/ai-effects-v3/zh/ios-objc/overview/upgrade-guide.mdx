@@ -5,7 +5,7 @@
 本文介绍如何将 iOS Objective-C 项目使用的 ZegoEffects SDK 从 2.x 升级到 3.0。
 
 <Note title="升级范围">
-3.0 包含不兼容变更，旧版鉴权取证、资源注册和纹理处理入口已调整，升级后需重新编译并回归视频与静态图链路。
+3.0 包含不兼容变更，旧版鉴权取证和资源注册已调整，升级后需重新编译并回归视频与静态图链路。
 </Note>
 
 请按 [集成 SDK](../quick-starts/implement-basic-image-processing.mdx#集成-sdk) 替换旧版 SDK 并更新项目配置。
@@ -25,13 +25,24 @@
 
 删除 `getAuthInfo:`、业务服务器换取 License 的专用链路及 `setLicense:` 注入代码。3.0 只需在后台串行队列创建实例并持有事件代理：
 
-```objc
+<CodeGroup>
+```objc 新版本用法
+// !mark
 ZegoEffects *effects = [ZegoEffects create:appID appSign:appSign];
 if (effects == nil) {
     return;
 }
+// !mark
 [effects setEventHandler:handler];
 ```
+
+```objc 旧版本用法
+// !mark
+NSString *authInfo = [ZegoEffects getAuthInfo:appSign];
+// !mark
+ZegoEffects *effects = [ZegoEffects create:appID appSign:appSign license:license];
+```
+</CodeGroup>
 
 应用必须强引用 `handler`，SDK 对代理使用弱引用。代理需遵循 `ZegoEffectsEventHandler` 协议。
 
@@ -63,15 +74,39 @@ if (effects == nil) {
 
 #### 新增同步处理接口
 
-新增 [processImageBufferSync:](../client-sdk/api-reference/class.mdx#processimagebuffersync)，用于单张图片或要求当前帧同步返回的视频帧。
+新增 [processImageBufferSync:](../client-sdk/api-reference/class.mdx#processimagebuffersync)，用于单张图片或要求当前帧同步返回的视频帧。旧版只有 `processImageBuffer:` 这个异步入口。
 
-#### 纹理处理入口
+<CodeGroup>
+```objc 新版本用法
+// !mark
+[self.effects processImageBufferSync:pixelBuffer];
+```
 
-旧版 `processWithTextureId:width:height:` 不再提供。应将纹理转换为可读写的 BGRA、RGBA 或 NV12 像素缓冲区后再处理。
+```objc 旧版本用法
+// !mark
+[self.effects processImageBuffer:pixelBuffer];
+```
+</CodeGroup>
 
 #### 滤镜与美妆接口
 
 `setFilter:`、`setMakeup:` 及各单项妆效的素材路径参数改为内置款式枚举，强度与开关接口不变。
+
+<CodeGroup>
+```objc 新版本用法
+// !mark
+[self.effects setFilter:ZegoEffectsFilterTypeNight];
+// !mark
+[self.effects setMakeup:ZegoEffectsMakeupTypeLipstick];
+```
+
+```objc 旧版本用法
+// !mark
+[self.effects setFilter:@"/assets/filter/night"];
+// !mark
+[self.effects setMakeup:@"/assets/makeup/lipstick"];
+```
+</CodeGroup>
 
 ## 资源与模型变更
 
@@ -102,10 +137,6 @@ param.intensity = 50;
 
 视频在同一后台串行队列调用 `processImageBuffer:`，随后把同一缓冲区用于预览或推流。支持 BGRA、RGBA 和双平面 NV12，NV12 宽高必须为偶数。
 
-### 视频配对
-
-开启视频配对后，写回画面可能来自上一帧。实时预览可接受该延迟；逐帧同步要求高的业务应关闭配对或改用同步接口。
-
 ### 静态图与同步处理
 
 单张图片使用 `processImageBufferSync:`，需要重新处理时保留实例和原图再提交，首次鉴权期间可能返回原图。
@@ -122,11 +153,9 @@ param.intensity = 50;
 
 | 项目 | 变更 |
 | --- | --- |
-| 纹理处理 | `processWithTextureId:width:height:` 下线，改用像素缓冲区 |
 | 资源注册 | `setResources:`、`setModels:` 移除 |
 | 鉴权 | `getAuthInfo:`、`setLicense:` 不再需要 |
 | 创建回调 | 改为事件代理异步通知 |
-| 视频配对 | 写回画面可能来自上一帧 |
 | 清晰度、挂件 | 3.0 暂不提供，删除相关调用 |
 
 ## 常见问题
@@ -143,14 +172,4 @@ param.intensity = 50;
 
 </Accordion>
 
-<Accordion title="视频为什么晚一帧？" defaultOpen="false">
 
-开启视频配对后，写回画面可能来自上一帧。需要当前帧同步结果时使用 `processImageBufferSync:`。
-
-</Accordion>
-
-<Accordion title="可以继续使用纹理输入吗？" defaultOpen="false">
-
-可以，但需先把纹理转换为 BGRA、RGBA 或 NV12 像素缓冲区。
-
-</Accordion>
