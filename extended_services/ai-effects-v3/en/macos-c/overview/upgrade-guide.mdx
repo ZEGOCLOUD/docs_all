@@ -1,0 +1,212 @@
+# Upgrade Guide - Version 3.0
+
+---
+
+This guide shows how to upgrade the ZegoEffects SDK from 1.x to 3.0 in a macOS C project.
+
+<Note title="Upgrade scope">
+Version 3.0 includes breaking changes to instance creation with legacy licenses, asset registration, virtual props, and some frame processing APIs. After upgrading, relink the SDK and run regression tests on your image processing pipeline.
+</Note>
+
+Follow [Integrate the SDK](../quick-starts/implement-basic-image-processing.mdx#integrate-the-sdk) to replace the previous SDK and update the project configuration.
+
+## Migrate Online Authentication
+
+### API Comparison
+
+| Item | 1.x | 3.0 |
+| --- | --- | --- |
+| Create an Objective-C instance | `create:` | [zego_effects_ext_create_online](../client-sdk/api-reference/class.mdx#zego_effects_ext_create_online) |
+| Create a C instance | `zego_effects_create` with a license | Same as above |
+| Authentication information | Request AuthInfo | The SDK obtains the license automatically |
+| License | Request it on the server and pass it to the SDK | The SDK obtains, caches, and renews it automatically |
+| Error notification | Return value from instance creation or license handling | `zego_register_error_callback` |
+
+### Remove The AuthInfo And License Workflow
+
+Remove the code that requests AuthInfo and requests and passes in the license. Use the unified online authentication structure instead:
+
+<CodeGroup>
+```c 3.0 usage
+#include "zego_effects_ext.h"
+
+// !mark(1:7)
+const struct zego_effects_ext_auth_config config = {
+    .struct_size = sizeof(config),
+    .app_id = app_id,
+    .app_sign = app_sign,
+    .cache_dir = cache_dir,
+    .enable_reporting = 0,
+};
+// !mark(1:2)
+zef_handle effects = NULL;
+int code = zego_effects_ext_create_online(&effects, &config);
+```
+
+```c 1.x usage
+// !mark
+const char *auth_info = zego_effects_get_auth_info(app_sign, cache_dir);
+// !mark
+zef_handle effects = zego_effects_create(app_id, app_sign, auth_info, cache_dir);
+```
+</CodeGroup>
+
+`cache_dir` must be a private, writable absolute path encoded in UTF-8. Leave `bundle_id` empty and set `enable_reporting` to `0`. The SDK has up to 40 seconds at startup to obtain the initial online license.
+
+### Error Callback
+
+Register the callback as soon as the function returns `0`:
+
+```c
+static void on_effects_error(zef_handle effects, int code, const char *desc) {
+    fprintf(stderr, "Effects SDK error: %d\n", code);
+}
+
+zego_register_error_callback(effects, on_effects_error);
+```
+
+The callback can run on a worker thread or the calling thread. Dispatch lifecycle operations such as destroying the instance to your application thread. The SDK can deliver an initial authentication error after you register the callback.
+
+### Initial Frame Pass-Through
+
+You can submit frames while authentication is pending. If authentication ultimately fails or times out, the SDK passes the original frames through and the application can continue displaying them.
+
+## API Changes
+
+#### Instance Creation
+
+Replace the previous Objective-C `create:` and C `zego_effects_create` APIs with [zego_effects_ext_create_online](../client-sdk/api-reference/class.mdx#zego_effects_ext_create_online). Pass the AppID, AppSign, and cache directory in the configuration structure.
+
+#### Asset Registration
+
+Version 3.0 removes `zego_effects_set_resources`, `zego_effects_set_models`, and their Objective-C counterparts. Default assets load with the dynamic library.
+
+#### In-Memory Video Frames
+
+Migrate legacy C in-memory frame calls to [zego_effects_ext_process_image_buffer_rgb](../client-sdk/api-reference/class.mdx#zego_effects_ext_process_image_buffer_rgb) or [zego_effects_ext_process_image_buffer_yuv](../client-sdk/api-reference/class.mdx#zego_effects_ext_process_image_buffer_yuv).
+
+<CodeGroup>
+```c 3.0 usage
+// !mark
+// New API: zego_effects_ext_process_image_buffer_rgb(..., &result)
+```
+
+```c 1.x usage
+// !mark
+// Previous API: zego_effects_process_image_buffer_rgb(...)
+```
+</CodeGroup>
+
+#### Still Images
+
+Version 3.0 adds [zego_effects_ext_process_photo_rgb](../client-sdk/api-reference/class.mdx#zego_effects_ext_process_photo_rgb) and [zego_effects_ext_process_photo_yuv](../client-sdk/api-reference/class.mdx#zego_effects_ext_process_photo_yuv) for synchronous processing of a single image.
+
+<CodeGroup>
+```c 3.0 usage
+// !mark(1:2)
+// zego_effects_ext_process_photo_rgb(...)
+// zego_effects_ext_process_photo_yuv(...)
+```
+
+```c 1.x usage
+// !mark
+// Previously, use the continuous-frame API zego_effects_process_image_buffer_rgb for a single image
+```
+</CodeGroup>
+
+#### Objective-C Frame Processing
+
+The legacy `processImageBuffer:` API takes a `CVPixelBufferRef`. After migrating to C, separate the pixel data into an RGB buffer or YUV planes according to the pixel format and supply the valid lengths.
+
+<CodeGroup>
+```c 3.0 usage
+// !mark(1:2)
+// zego_effects_ext_process_image_buffer_rgb(...)
+// zego_effects_ext_process_image_buffer_yuv(...)
+```
+
+```objc 1.x usage
+// !mark
+[self.effects processImageBuffer:pixelBuffer];
+```
+</CodeGroup>
+
+#### Filter And Makeup APIs
+
+Replace asset paths with built-in style enum values. The enable and intensity APIs stay the same.
+
+<CodeGroup>
+```c 3.0 usage
+// !mark(1:2)
+// Filters: zego_effects_filter_type enum
+// Makeup: zego_effects_makeup_type enum
+```
+
+```c 1.x usage
+// !mark
+// The previous API takes the asset path as a string
+```
+</CodeGroup>
+
+## Asset And Model Changes
+
+### Built-In Default Assets
+
+Default models and effect assets are built into `libZegoEffects.dylib` and load automatically during initialization. You can omit them from the app bundle.
+
+### Remove setResources And setModels
+
+Remove `zego_effects_set_resources`, `zego_effects_set_models`, the corresponding Objective-C APIs, and code that copies asset paths. These calls have no effect and may cause error 5000008 if the paths are invalid.
+
+### Select Filters And Makeup By Enum
+
+Built-in filters include Creamy, Brighten, Fresh, Autumn, Cool, Night, FilmLike, Sunset, Cozily, and Sweet. Makeup includes eyeliner, eyeshadow, eyelashes, blusher, lipstick, colored contacts, and makeup styles. Use the `None` enum value to clear a selection. See [Filters](../guides/filters.mdx) and [Makeup](../guides/makeups.mdx).
+
+Background replacement still accepts a file or an in-memory image. Use an absolute file path that the application can read.
+
+## Frame Processing And Effect Changes
+
+### Pixel Formats
+
+Supported formats include BGRA32, RGBA32, I420, YV12, NV12, and NV21. I420 and YV12 use three planes. NV12 and NV21 use two. Input width and height must be positive even numbers.
+
+### Plane Lengths
+
+Pass tightly packed, writable plane buffers and the number of valid bytes in each plane. Insufficient length causes error 5000006. Excessive length may cause the SDK to read invalid data.
+
+### disposition
+
+Use the written output only when `result.code` is `0` and `result.disposition` is `ZEF_EXT_FRAME_OUTPUT_VALID`. `ZEF_EXT_FRAME_PASSTHROUGH` means to use the original frame, and `ZEF_EXT_FRAME_FAILED` means processing failed for that frame.
+
+### Video And Still Images
+
+Use `image_buffer_rgb` or `image_buffer_yuv` for video. The output may correspond to the previous frame. Use `photo_rgb` or `photo_yuv` for a single image to get the current result synchronously.
+
+### Image Orientation
+
+The C APIs do not carry UIImage or CVPixelBuffer orientation information. When migrating from Objective-C, rotate or mirror the image before passing it in, and verify that the dimensions match the buffer layout.
+
+## Removed Features And Behavior Changes
+
+| Item | Change |
+| --- | --- |
+| Virtual props | Removed in 3.0. Remove `zego_effects_set_pendant` and related assets. |
+| Asset registration | Default assets are built in. Registration APIs have been removed. |
+| Authentication | The AuthInfo and license injection workflow has been removed. |
+| Objective-C APIs | The SDK now exposes C APIs. Provide your own wrapper if needed. |
+| Frame output | Use `disposition` to determine whether to use the written output. |
+| Video timing | Output may correspond to the previous frame. |
+
+## FAQ
+
+<Accordion title="What if instance creation returns a nonzero value?" defaultOpen="false">
+
+Verify that `struct_size` is set, `cache_dir` is a writable absolute path, the dynamic library matches the header version, and the old 1.4.9 library is no longer linked.
+
+</Accordion>
+
+<Accordion title="Why does the SDK return the original frame?" defaultOpen="false">
+
+The SDK returns `ZEF_EXT_FRAME_PASSTHROUGH` while initial authentication is pending or after authentication fails. Check `disposition` before using the written result.
+
+</Accordion>

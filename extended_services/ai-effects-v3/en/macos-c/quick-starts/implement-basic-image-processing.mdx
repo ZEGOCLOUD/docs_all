@@ -1,0 +1,187 @@
+import Content from '/snippets/aieffects/CreareANewProjectOBJC-EN.mdx'
+
+# Implement Image Processing - Standalone
+
+- - -
+
+This guide shows how to integrate the ZegoEffects SDK, create an instance, initialize the processing environment, and process input images.
+
+## Prerequisites
+
+- Xcode 11 or later.
+- macOS 11.0 or later on an Apple silicon or Intel Mac.
+- Obtain an AI Effects license. See [Online authentication](./online-authentication.mdx).
+
+<Note title="Terminology">
+- **ZegoEffects** is the ZEGOCLOUD AI Effects SDK.
+- **Distribution package** contains SDK headers, dynamic libraries, and a demo.
+</Note>
+
+## Integrate The SDK
+
+### Create A Project (Optional)
+
+<Content platform="macOS" />
+
+### Add The SDK
+
+1. Get the SDK from [Download the SDK and demo](../downloads.mdx), then extract it.
+2. Add `SDK/include` to the header search path. Use the universal dynamic libraries in `SDK/lib/universal` or choose the directory that matches your application's target architecture.
+3. Link `libZegoEffects.dylib` and distribute all dynamic libraries from the selected directory with the application. If you place the libraries in the application's `Contents/Frameworks` directory, set the runtime search path to `@executable_path/../Frameworks`.
+4. If needed, sign the dynamic libraries and the application according to your distribution method.
+
+You can also follow [Run the sample code](#run-the-sample-code) to build the included C example.
+
+### Configure Permissions
+
+Configure the permissions required by your application.
+
+In Xcode, go to "TARGETS > Signing & Capabilities > App Sandbox". Under Hardware, select "Camera" to allow camera access. The application should also provide a camera usage description and request permission at runtime.
+<Frame width="auto" height="auto" caption=""><img src="https://doc-media.zego.im/sdk-doc/Pics/AI_Vision/QuickStarts/integration_macOS_2.png" alt="integration_macOS_2.png"/></Frame>
+
+## Run The Sample Code
+
+<Steps>
+<Step title="Add SDK resources">
+
+Extract the entire ZIP archive and confirm that `Demo/c_sdk_smoke.c` and `SDK/lib/universal` are accessible.
+
+</Step>
+<Step title="Open the sample project">
+
+Build the standalone C example from the root of the distribution package. To inspect the graphical demo source, open the CMake project in the same package.
+
+</Step>
+<Step title="Configure authentication">
+
+Prepare an AppID and AppSign for macOS, a private writable cache directory for the application, and one tightly packed BGRA frame with known dimensions. Set `FX_DEMO_APP_ID` and `FX_DEMO_APP_SIGN` in your controlled local environment before running the sample.
+
+</Step>
+<Step title="Build and run">
+
+```bash
+cc Demo/c_sdk_smoke.c -I SDK/include -L SDK/lib/universal -lZegoEffects \
+  -Wl,-rpath,"$PWD/SDK/lib/universal" -o c_sdk_smoke
+./c_sdk_smoke "$HOME/Library/Caches/ZegoEffects" input.bgra 1280 720 output.bgra
+```
+
+The example writes the result to `output.bgra`. To try the graphical interface, launch `Demo/ZegoEffectsDemo.app`.
+
+</Step>
+</Steps>
+
+## Implementation
+
+### API Sequence
+
+A return value of 0 from the creation function means a handle is available. Register the callback, then initialize the processing environment. The SDK authenticates online in the background and passes the original frames through if authentication ultimately fails or times out.
+
+```mermaid
+sequenceDiagram
+    participant App as macOS application
+    participant SDK as ZegoEffects SDK
+    App->>SDK: zego_effects_ext_create_online
+    SDK-->>App: Return 0 and provide the handle, then authenticate in the background
+    App->>SDK: zego_register_error_callback
+    Note over App,SDK: Report final authentication failures through the error callback
+    App->>SDK: zego_effects_init_env
+    App->>SDK: zego_effects_set_smooth_param / zego_effects_enable_smooth
+    alt Video
+        loop Process each frame
+            App->>SDK: zego_effects_ext_process_image_buffer_rgb or<br/>zego_effects_ext_process_image_buffer_yuv
+            SDK-->>App: Return the frame result and write valid output back to the buffer
+        end
+    else Single image
+        App->>SDK: zego_effects_ext_process_photo_rgb or<br/>zego_effects_ext_process_photo_yuv
+        SDK-->>App: Return the current image result and write valid output back to the buffer
+    end
+    App->>SDK: zego_effects_uninit_env
+    App->>SDK: zego_effects_destroy
+```
+
+### 1. Create The Effects Object
+
+<Steps>
+<Step title="Prepare the online authentication configuration">
+
+Set the AppID, AppSign, private writable cache path, and the configuration structure's `struct_size`. On macOS, set `enable_reporting` to 0. See [Online authentication](./online-authentication.mdx).
+
+</Step>
+<Step title="Create the instance and register the callback">
+
+Call [zego_effects_ext_create_online](../client-sdk/api-reference/class.mdx#zego_effects_ext_create_online). When it returns 0, call [zego_register_error_callback](../client-sdk/api-reference/class.mdx#zego_register_error_callback) immediately. Dispatch application operations triggered by the error callback to your application thread.
+
+</Step>
+</Steps>
+
+### 2. Initialize The Effects Object
+
+<Steps>
+<Step title="Initialize the processing environment">
+
+Call [zego_effects_init_env](../client-sdk/api-reference/class.mdx#zego_effects_init_env) with the actual width and height of the input image. You can reuse the instance and processing environment for the same video. In this example, `effects` is the valid handle obtained through online authentication.
+
+```c
+zego_effects_init_env(effects, width, height);
+```
+
+</Step>
+<Step title="Enable effects">
+
+For example, call [zego_effects_set_smooth_param](../client-sdk/api-reference/class.mdx#zego_effects_set_smooth_param) to set skin smoothing intensity to 50, then call [zego_effects_enable_smooth](../client-sdk/api-reference/class.mdx#zego_effects_enable_smooth) to enable it. For other effects, see [Face beautification](../guides/face-beautification.mdx), [Face shape retouch](../guides/shape-retouch.mdx), and [Background segmentation](../guides/background-segmentation.mdx).
+
+```c
+struct zego_effects_smooth_param smooth = { .intensity = 50 };
+zego_effects_set_smooth_param(effects, &smooth);
+zego_effects_enable_smooth(effects, true);
+```
+
+</Step>
+</Steps>
+
+### 3. Process Images
+
+| Use case | Input formats | Processing API |
+| --- | --- | --- |
+| RGB video frame | BGRA32, RGBA32 | [zego_effects_ext_process_image_buffer_rgb](../client-sdk/api-reference/class.mdx#zego_effects_ext_process_image_buffer_rgb) |
+| YUV video frame | I420, YV12, NV12, NV21 | [zego_effects_ext_process_image_buffer_yuv](../client-sdk/api-reference/class.mdx#zego_effects_ext_process_image_buffer_yuv) |
+| Single RGB image | BGRA32, RGBA32 | [zego_effects_ext_process_photo_rgb](../client-sdk/api-reference/class.mdx#zego_effects_ext_process_photo_rgb) |
+| Single YUV image | I420, YV12, NV12, NV21 | [zego_effects_ext_process_photo_yuv](../client-sdk/api-reference/class.mdx#zego_effects_ext_process_photo_yuv) |
+
+Use the existing instance to process one BGRA32 image synchronously. Pass a valid `result` pointer and tightly packed, writable pixel data. A return value of `0` means the result was populated. Use the written output only if `result.code` is `0` and `result.disposition` is `ZEF_EXT_FRAME_OUTPUT_VALID`. The SDK may return `ZEF_EXT_FRAME_PASSTHROUGH` during initial authentication. You can use the original image and retain the instance for later processing.
+
+```c
+#include "zego_effects_ext.h"
+
+int process_bgra_photo(zef_handle effects, unsigned char *bgra, unsigned int bytes,
+                       int width, int height,
+                       struct zego_effects_ext_process_result *result) {
+    const struct zego_effects_video_frame_param frame = {
+        .width = width,
+        .height = height,
+        .format = zego_effects_video_frame_format_bgra32,
+    };
+    result->struct_size = sizeof(*result);
+    return zego_effects_ext_process_photo_rgb(effects, bgra, bytes, frame, result);
+}
+```
+
+#### Process YUV Images
+
+Use `zego_effects_ext_process_image_buffer_yuv` for video and `zego_effects_ext_process_photo_yuv` for a single image. Provide three planes for I420 or YV12 and two planes for NV12 or NV21. The input width and height must be positive even numbers.
+
+When an extended processing call succeeds, check both `code` and `disposition` to determine whether to use the written output. Video output may correspond to the previous frame.
+
+### 4. Release Resources
+
+Stop input and wait for submitted processing tasks to finish before releasing the processing environment and SDK instance.
+
+```c
+zego_effects_uninit_env(effects);
+zego_effects_destroy(&effects);
+```
+
+## Related Documentation
+
+- [How do I obtain SDK stack traces?](https://doc-zh.zego.im/faq/ai-effects-stacktrace)
+- [How do I obtain SDK logs?](https://doc-zh.zego.im/faq/ai-effects-logs)
