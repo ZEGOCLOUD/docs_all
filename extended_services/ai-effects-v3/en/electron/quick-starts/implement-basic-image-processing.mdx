@@ -1,0 +1,215 @@
+# Implement Image Processing With The Express SDK
+
+- - -
+
+The ZegoEffects SDK processes images through a native plugin in the same process as the [ZEGOCLOUD Express SDK](https://doc-zh.zego.im/real-time-video-electron-js/client-sdk/download-sdk). You can also preview beautification on local images and videos through Express custom capture without publishing an RTC stream.
+
+## Prerequisites
+
+- Windows 10 x64 or later, or macOS 10.10 or later (Apple silicon or Intel). The application process architecture must match the SDK's native module.
+- The ZegoEffects SDK npm package requires Node.js 18 or later. The bundled demo and the sample project on this page require Node.js 22.12 or later.
+- The bundled demo uses Electron 44.9.3 and the [ZEGOCLOUD Express Electron SDK](https://doc-zh.zego.im/real-time-video-electron-js/client-sdk/download-sdk).
+- Obtain an AI Effects license. See [Online authentication](./online-authentication.mdx).
+- The RTC and AI Effects projects can use the same AppID or separate AppIDs. They authenticate independently. Create the Express engine with the RTC AppID and authenticate the effects instance online using the `auth` configuration passed to `create`.
+
+<Note title="Terminology">
+- **ZegoEffects** is the ZEGOCLOUD AI Effects SDK.
+- **Distribution package** includes a local npm package with native SDK modules for Windows and macOS, default models, and assets.
+</Note>
+
+## Integrate The SDK
+
+### Create A Project (Optional)
+
+<Accordion title="Skip this step if you already have a project." defaultOpen="false">
+
+Initialize an npm project in your development directory and install an Electron version that matches your target environment. Set the application entry point to your project's Electron main-process script.
+
+</Accordion>
+
+### Integrate The Express SDK
+
+Install the [ZEGOCLOUD Express Electron SDK](/real-time-video-electron-js/quick-start/integrating-sdk) separately. To reproduce the bundled demo, install the version it uses.
+
+```bash
+npm install zego-express-engine-electron@3.25.0-51516.1302
+```
+
+Follow [Create an engine](/real-time-video-electron-js/quick-start/implementing-video-call#createEngine) to initialize the SDK. In the examples below, `rtc` is the Express engine you created.
+
+### Add The SDK
+
+<Steps>
+<Step title="Get the SDK">
+
+Get the Electron V3 distribution package from [Download the SDK and demo](../downloads.mdx).
+
+</Step>
+<Step title="Extract the SDK">
+
+Extract `zego-effects-sdk-VERSION.tgz` from the archive. Windows and macOS use the same npm package.
+
+</Step>
+<Step title="Add the SDK dependency">
+
+Install the local package from the root of your project and load it in the process that owns the Express engine.
+
+```bash
+npm install ./path/to/zego-effects-sdk-VERSION.tgz
+```
+
+```js
+const { ZegoEffects } = require('zego-effects-sdk');
+console.log(ZegoEffects.getVersion());
+```
+
+</Step>
+</Steps>
+
+### Configure Permissions
+
+If your application uses the camera or microphone, configure the permissions required by the target operating system. Use the SDK and Express plugin handle in the same process. The UI can use IPC to update parameters or receive status.
+
+### Configure Packaging
+
+Install dependencies and package applications that include the ZegoEffects SDK on Windows x64 or the matching macOS architecture (x64 or arm64). In CI, select the corresponding Windows or macOS runner for these steps.
+
+If you use asar packaging, add `node_modules/zego-effects-sdk/prebuilds/**/*` to `asarUnpack` and keep `runtime-manifest.json` in the package. Verify the SDK version and plugin callbacks in the packaged application.
+
+## Run The Sample Code
+
+Use Node.js 22.12 or later. In your Electron project, follow this guide to install the SDK and integrate the [implementation example](#implementation) into the process that owns the Express engine. Configure the Express RTC project and obtain an AI Effects license, then run the application and start the camera preview. Enable skin smoothing and compare the result. In the packaged application, verify that the native plugin loads, processes its first frame, and exits cleanly.
+
+To try the preview and beautification effects directly, see [Download the SDK and demo](../downloads.mdx#try-the-demo).
+
+## Implementation
+
+### API Sequence
+
+The following example uses a camera preview. The creation promise resolves with the instance. The instance reports authentication errors through its `error` event. The SDK and Express engine run in the same process.
+
+```mermaid
+sequenceDiagram
+    participant App as Electron application
+    participant SDK as ZegoEffects SDK
+    participant RTC as ZEGO Express SDK
+    App->>SDK: await ZegoEffects.create
+    SDK-->>App: Promise resolves with the instance, online authentication runs in the background
+    App->>SDK: on('error', listener)
+    App->>SDK: await initEnv(width, height)
+    App->>SDK: setSmooth / enableSmooth
+    App->>RTC: enableCustomVideoProcessing
+    App->>SDK: getEffectsPlugin
+    SDK-->>App: Return the native plugin handle
+    App->>RTC: registerCustomVideoProcessPlugin
+    loop Process each frame
+        RTC->>SDK: Pass the captured frame to the native plugin
+        SDK-->>RTC: Return the frame for preview or publishing
+    end
+    App->>RTC: Stop input and unregister the plugin
+    App->>SDK: await unInitEnv
+    App->>SDK: await destroy
+```
+
+### 1. Create The Effects Object
+
+<Steps>
+<Step title="Create the instance">
+
+Call [create](../client-sdk/api-reference/class.mdx#create) in the process that owns the Express engine. Pass the AppID, AppSign, and a private, writable cache path. Wait for the promise to resolve with the instance. See [Online authentication](./online-authentication.mdx).
+
+</Step>
+<Step title="Listen for errors">
+
+Call `on('error', listener)` as soon as you obtain the instance. The promise rejects if instance creation fails. An error event reports failures during background authentication.
+
+</Step>
+</Steps>
+
+### 2. Initialize The Effects Object
+
+<Steps>
+<Step title="Initialize the processing environment">
+
+Call [initEnv](../client-sdk/api-reference/class.mdx#initenv) with the actual capture width and height, and wait for initialization to complete.
+
+After preview starts, Express reports the actual dimensions as `{ width, height }` in the `onPublisherVideoSizeChanged` callback. Use those dimensions in place of the requested resolution. If the input dimensions change, stop submitting frames, wait for `unInitEnv` to complete, then call `initEnv` again with the new dimensions.
+
+</Step>
+<Step title="Enable effects">
+
+For example, call [setSmooth](../client-sdk/api-reference/class.mdx#setsmooth) to set skin smoothing intensity to 50, then call [enableSmooth](../client-sdk/api-reference/class.mdx#enablesmooth) to enable it. For other effects, see [Face beautification](../guides/face-beautification.mdx), [Face shape retouch](../guides/shape-retouch.mdx), and [Background segmentation](../guides/background-segmentation.mdx).
+
+</Step>
+</Steps>
+
+### 3. Process Images
+
+Enable Express custom video processing in the same process as the effects instance and register the plugin returned by `getEffectsPlugin()`. The example takes over a channel where custom video processing is currently disabled. After registering the plugin, start preview or publishing on that channel.
+
+```js
+const { ZegoEffects } = require('zego-effects-sdk');
+
+// rtc is the Express engine already created in this process. width and height are the actual input dimensions.
+async function attachEffects(rtc, auth, width, height) {
+  const channel = 0; // Express publishing channel index. Use 0 for a single stream.
+  const effects = await ZegoEffects.create({ auth });
+  effects.on('error', ({ code, operation }) => {
+    console.warn('Effects SDK error', code, operation);
+  });
+  let initialized = false;
+  let processingRequested = false;
+  let registrationAttempted = false;
+
+  async function detachEffects() {
+    if (registrationAttempted) {
+      rtc.registerCustomVideoProcessPlugin(0, channel);
+      registrationAttempted = false;
+    }
+    if (processingRequested) {
+      rtc.enableCustomVideoProcessing(false, channel);
+      processingRequested = false;
+    }
+    try {
+      if (initialized) {
+        await effects.unInitEnv();
+        initialized = false;
+      }
+    } finally {
+      await effects.destroy();
+    }
+  }
+
+  try {
+    await effects.initEnv(width, height);
+    initialized = true;
+    effects.setSmooth({ intensity: 50 });
+    effects.enableSmooth(true);
+    const plugin = effects.getEffectsPlugin();
+    processingRequested = true;
+    rtc.enableCustomVideoProcessing(true, channel);
+    registrationAttempted = true;
+    rtc.registerCustomVideoProcessPlugin(plugin, channel);
+  } catch (error) {
+    try {
+      await detachEffects();
+    } catch (cleanupError) {
+      throw new AggregateError([error, cleanupError], 'Failed to attach and clean up Effects');
+    }
+    throw error;
+  }
+
+  // Stop preview, publishing, and the associated video input before calling the returned function.
+  return detachEffects;
+}
+```
+
+### 4. Release Resources
+
+Stop preview, publishing, and the associated video input. Wait for submitted frames to finish processing before calling the `detachEffects` function returned by the example. After unregistering the plugin and disabling the custom video processing enabled by the example, wait for `unInitEnv` and then `destroy` to complete. If unregistering the plugin or restoring the channel fails, keep the channel stopped. Resolve the Express error before reconnecting.
+
+## Related Documentation
+
+- [How do I obtain SDK stack traces?](https://doc-zh.zego.im/faq/ai-effects-stacktrace)
+- [How do I obtain SDK logs?](https://doc-zh.zego.im/faq/ai-effects-logs)
+- [Configure device performance levels](/ai-effects-electron/v3/guides/configure-device-performance-levels)
