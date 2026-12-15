@@ -15,6 +15,7 @@ import argparse
 import json
 import re
 import sys
+from collections import Counter
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -594,44 +595,6 @@ def render_param_like(node: Dict[str, Any], lang_config: Dict[str, Any], obj_met
     return "\n".join(lines)
 
 
-def rewrite_links_for_kind(text: str, platform: str, kind: str) -> str:
-    """重写形如 /<platform>/<type>/<xxx> 的相对链接。
-
-    规则：
-    - 当前生成文件为 <kind>.mdx；链接类型与 kind 相同：
-      [/platform/kind/xxx] -> [#xxx]（锚点转小写）
-    - 链接类型与 kind 不同：
-      [/platform/other/xxx] -> [./other#xxx]（锚点转小写）
-    仅处理以指定 platform 开头的相对链接，避免误伤其它路径或外链。
-    """
-
-    # 使用普通字符串拼出模式，避免 raw f-string + 反斜杠混用导致转义混乱
-    # ([^)]+) 会把后面 "xxx任意内容" 整段吃进去，如果原路径本身带 #anchor 也一并保留
-    pattern_str = "\\[([^\\]]+)\\]\\(/" + re.escape(platform) + "/(class|enum|interface|protocol|struct)/([^)]+)\\)"
-    pattern = re.compile(pattern_str)
-
-    def _repl(m: re.Match) -> str:
-        label = m.group(1)
-        link_type = m.group(2)
-        rest = m.group(3)  # xxx 任意内容，可能包含 #anchor
-
-        # 检查是否包含锚点
-        if '#' in rest:
-            # 有锚点：取 # 后面的部分作为锚点，并移除连接符
-            anchor = rest.split('#', 1)[1].lower().replace('-', '')
-        else:
-            # 无锚点：整个 rest 转小写作为锚点
-            anchor = rest.lower()
-
-        if link_type == kind:
-            new_url = f"#{anchor}"
-        else:
-            new_url = f"./{link_type}#{anchor}"
-        return f"[{label}]({new_url})"
-
-    return pattern.sub(_repl, text)
-
-
 def generate_index_table(objs: List[Dict[str, Any]]) -> str:
     """生成对象名称的索引表格（两列，按字母顺序排列）。
 
@@ -677,57 +640,132 @@ def generate_index_table(objs: List[Dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
-def rewrite_links_for_split(text: str, platform: str, kind: str, relative_path: Optional[str] = None) -> str:
-    """重写 split 模式下的链接。
+API_KINDS = "class|enum|interface|protocol|struct"
+FENCED_CODE = re.compile(r"(^[ \t]*(`{3,}|~{3,})[^\n]*\n.*?^[ \t]*\2[ \t]*(?:\n|$))",
+                         re.MULTILINE | re.DOTALL)
 
-    当配置了 relativePath 时，链接相对于总文件目录计算：
-    - 同 kind：{relativePath}/{kind}.mdx#{anchor}
-    - 不同 kind：{relativePath}/{other_kind}.mdx#{anchor}
 
-    Args:
-        text: 原始文本内容
-        platform: 平台名称（用于匹配链接）
-        kind: 当前类型（class、enum 等）
-        relative_path: 相对于总文件目录的路径（如 "../../api-reference"）
+def paramfield_slug(value: str) -> str:
+    """与 ParamField 的 generateSlug 保持一致。"""
+    return re.sub(r"\s+", "-", re.sub(r"[^a-z0-9_\s-]", "", value.lower()))
 
-    Returns:
-        重写后的文本
-    """
-    # 使用普通字符串拼出模式
-    pattern_str = "\\[([^\\]]+)\\]\\(/" + re.escape(platform) + "/(class|enum|interface|protocol|struct)/([^)]+)\\)"
-    pattern = re.compile(pattern_str)
 
-    def _repl(m: re.Match) -> str:
-        label = m.group(1)
-        link_type = m.group(2)
-        rest = m.group(3)  # xxx 任意内容，可能包含 #anchor
+def index_api_anchors(content: str) -> Tuple[set, Counter]:
+    """收集目标页的锚点，并统计每个 ParamField 主锚点的出现次数。"""
+    content = FENCED_CODE.sub("", content)
+    anchors = set(re.findall(r"""<[^>]+\sid=["']([^"']+)["']""", content))
+    heading_counts = Counter()
+    for title in re.findall(r"^[ \t]*#{1,6}[ \t]+(.+)$", content, re.MULTILINE):
+        title = re.sub(r"[:：()（）/\\,，、]", "", title.strip())
+        title = re.sub(r"^(\d+)\.\s*", r"\1 ", title)
+        anchor = re.sub(r"[-\s]+", "-", title.lower()).strip("-")
+        count = heading_counts[anchor]
+        anchors.add(f"{anchor}-{count}" if count else anchor)
+        heading_counts[anchor] += 1
+    primary_anchors = Counter()
 
-        # 检查是否包含锚点
-        if '#' in rest:
-            # 有锚点：取 # 后面的部分作为锚点，并移除连接符
-            anchor = rest.split('#', 1)[1].lower().replace('-', '')
-        else:
-            # 无锚点：整个 rest 转小写作为锚点
-            anchor = rest.lower()
+    quoted = r"""(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')"""
+    fields = re.finditer(rf"<ParamField\s+((?:{quoted}|[^>'\"])*?)>", content)
+    for field in fields:
+        attrs = {key: value[1:-1] for key, value in
+                 re.findall(rf"(\w+)\s*=\s*({quoted})", field[1])}
+        name = attrs.get("name")
+        if not name:
+            continue
 
-        # 如果配置了 relativePath，链接指向总文件
-        if relative_path:
-            # 拼接相对路径 + 类型名 + 锚点
-            new_url = f"{relative_path}/{link_type}#{anchor}"
-        else:
-            # 没有 relativePath，使用当前目录下的文件
-            if link_type == kind:
-                new_url = f"#{anchor}"
+        base = name + attrs.get("anchor_suffix", "")
+        primary_anchors[paramfield_slug(base)] += 1
+        parent_name = attrs.get("parent_name")
+        parent_type = attrs.get("parent_type")
+        for variant in (base, name.split(":", 1)[0]) if ":" in name else (base,):
+            anchors.add(paramfield_slug(variant))
+            if parent_name and parent_type:
+                anchors.add(paramfield_slug(f"{variant}-{parent_name}"))
+                if parent_type != "enum":
+                    anchors.add(paramfield_slug(f"{variant}-{parent_name}-{parent_type}"))
+
+    return anchors, primary_anchors
+
+
+def rewrite_api_links(content: str, platform: str, kind: str, out_mdx: Path,
+                      lang_config: Dict[str, Any], source_dir: Optional[Path] = None,
+                      relative_path: Optional[str] = None) -> str:
+    """改写旧 API 路径，并根据目标页的实际锚点修复旧成员链接。"""
+    legacy_path = re.compile(rf"/{re.escape(platform)}/({API_KINDS})/(.+)")
+    aggregate_dir = (out_mdx.parent / (relative_path or ".")).resolve()
+    page_indexes = {out_mdx.resolve(): index_api_anchors(content)}
+    warnings = set()
+
+    def replace_link(match: re.Match) -> str:
+        path, separator, fragment = match[2].partition("#")
+        legacy = legacy_path.fullmatch(path) if platform else None
+        if legacy:
+            link_kind, object_name = legacy.groups()
+            if relative_path:
+                path = f"{relative_path}/{link_kind}"
             else:
-                new_url = f"./{link_type}#{anchor}"
+                path = "" if link_kind == kind else f"./{link_kind}"
+            if not separator:
+                return f"{match[1]}({path}#{object_name.lower()})"
+            if "-" not in fragment:
+                fragment = fragment.lower()
 
-        return f"[{label}]({new_url})"
+        if not separator or "-" not in fragment:
+            return f"{match[1]}({path}{separator}{fragment})"
 
-    return pattern.sub(_repl, text)
+        # 仅检查本地页，保留外链和站点绝对路径。
+        if path.startswith("/") or re.match(r"^[\w+.-]+:", path) or "?" in path:
+            return match[0]
+        target = out_mdx if not path else out_mdx.parent / path
+        if target.suffix != ".mdx":
+            target = target.with_name(target.name + ".mdx")
+        target = target.resolve()
+        if target not in page_indexes:
+            target_content = None
+            if (source_dir and target.parent == aggregate_dir
+                    and re.fullmatch(API_KINDS, target.stem)
+                    and (source_dir / target.stem).is_dir()):
+                objects = read_json_files(source_dir / target.stem)
+                if objects:
+                    target_content = f"# {target.stem.capitalize()}\n\n" + "\n\n".join(
+                        render_api_field(obj, lang_config) for obj in objects
+                    )
+            if target_content is None and target.is_file():
+                target_content = target.read_text(encoding="utf-8")
+
+            page_indexes[target] = index_api_anchors(target_content) if target_content else None
+
+        target_index = page_indexes[target]
+        if target_index is None:
+            warnings.add((match[2], "找不到目标页"))
+        else:
+            anchors, primary_anchors = target_index
+            if fragment not in anchors:
+                candidate = fragment.lower().replace("-", "")
+                if primary_anchors[candidate] == 1:
+                    fragment = candidate
+                else:
+                    reason = "匹配到多个成员" if primary_anchors[candidate] else "找不到目标锚点"
+                    warnings.add((match[2], reason))
+
+        return f"{match[1]}({path}#{fragment})"
+
+    link_pattern = re.compile(r"(\[[^\]\n]+\])\(([^)\s]+)\)")
+    result = []
+    offset = 0
+    for fence in FENCED_CODE.finditer(content):
+        result.append(link_pattern.sub(replace_link, content[offset:fence.start()]))
+        result.append(fence[0])
+        offset = fence.end()
+    result.append(link_pattern.sub(replace_link, content[offset:]))
+    for url, reason in sorted(warnings):
+        print(f"[WARN] {out_mdx}: {url} ({reason})")
+    return "".join(result)
 
 
 def generate_split_mdx_for_object(obj: Dict[str, Any], lang_config: Dict[str, Any], kind: str, output_base_dir: Path,
-                                   platform: str = "", relative_path: Optional[str] = None) -> None:
+                                   platform: str = "", relative_path: Optional[str] = None,
+                                   source_dir: Optional[Path] = None) -> None:
     """为单个对象生成独立的 MDX 文件（split 模式）。
 
     Args:
@@ -737,6 +775,7 @@ def generate_split_mdx_for_object(obj: Dict[str, Any], lang_config: Dict[str, An
         output_base_dir: 输出基础目录（会在其下创建 kind 子目录）
         platform: 平台名称（用于链接重写）
         relative_path: 相对于总文件目录的路径（用于链接重写）
+        source_dir: 平台 JSON 源目录（用于解析尚未生成的汇总页锚点）
     """
     object_name = str(obj.get("object_name", "")).strip()
     if not object_name:
@@ -745,10 +784,6 @@ def generate_split_mdx_for_object(obj: Dict[str, Any], lang_config: Dict[str, An
 
     # 生成该对象的内容
     content = render_api_field(obj, lang_config)
-
-    # 如果有 platform，重写链接
-    if platform:
-        content = rewrite_links_for_split(content, platform, kind, relative_path)
 
     # 添加一级标题（对象名）
     heading = f"# {object_name}"
@@ -768,6 +803,8 @@ def generate_split_mdx_for_object(obj: Dict[str, Any], lang_config: Dict[str, An
     file_name = object_name.lower().replace(" ", "-").replace("/", "-").replace("\\", "-")
     out_mdx = output_dir / f"{file_name}.mdx"
 
+    final_content = rewrite_api_links(final_content, platform, kind, out_mdx, lang_config,
+                                      source_dir, relative_path)
     # 写入 MDX 文件
     out_mdx.write_text(final_content, encoding="utf-8")
     print(f"[OK] 生成独立 MDX: {out_mdx}")
@@ -878,10 +915,6 @@ def generate_for(root: Path, kind: str, output_dir: Optional[Path] = None) -> No
     else:
         content = heading + "\n\n" + "\n\n".join(blocks) + "\n"
 
-    # 重写当前平台下的相对链接
-    platform = root.name
-    content = rewrite_links_for_kind(content, platform, kind)
-
     # 在文件最前面添加 frontmatter
     frontmatter = "---\ndocType: API\n---\n\n"
     content = frontmatter + content
@@ -895,6 +928,7 @@ def generate_for(root: Path, kind: str, output_dir: Optional[Path] = None) -> No
         # 默认输出到平台目录下
         out_mdx = root / f"{kind}.mdx"
 
+    content = rewrite_api_links(content, root.name, kind, out_mdx, lang_config, root)
     # 写入 MDX 文件
     out_mdx.write_text(content, encoding="utf-8")
     print(f"[OK] 生成 MDX: {out_mdx}")
@@ -1356,7 +1390,8 @@ def config_based_main(config_path: Optional[Path] = None) -> None:
                     for obj in objs:
                         generate_split_mdx_for_object(obj, lang_config, kind, target_dir,
                                                        platform=platform,
-                                                       relative_path=relative_path)
+                                                       relative_path=relative_path,
+                                                       source_dir=source_dir)
 
                 # 转换 funcList.md（如果配置允许）
                 if with_funclist:
