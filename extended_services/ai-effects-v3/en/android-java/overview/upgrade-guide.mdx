@@ -1,0 +1,209 @@
+# Upgrade Guide - Version 3.0
+
+---
+
+This guide shows how to upgrade an Android Java project from ZegoEffects SDK 2.x to 3.0.
+
+<Note title="Upgrade scope">
+Version 3.0 includes breaking changes. It removes legacy asset registration, license acquisition, and some effects APIs. After upgrading, rebuild the application and run regression tests on the image processing pipeline.
+</Note>
+
+
+## Migrate Online Authentication
+
+### API Comparison
+
+| Item | 2.x | 3.0 |
+| --- | --- | --- |
+| Instance creation | Four-parameter `create(...)`, which requires a license | Three-parameter [create](../client-sdk/api-reference/class.mdx#create) |
+| Authentication information | `getAuthInfo(appSign, context)` | The SDK obtains the license automatically |
+| License | Request it from the application server and pass it in | The SDK obtains, caches, and renews it automatically |
+| Error notification | Instance creation or license workflow | `ZegoEffectsEventHandler.onError` |
+
+### Remove getAuthInfo And The License Workflow
+
+Remove calls to `getAuthInfo`, the application server workflow that obtains the license, and the code that passes the license during instance creation. In 3.0, pass only the AppID, AppSign, and application context:
+
+<CodeGroup>
+
+```java 3.0 usage
+// !mark
+ZegoEffects effects = ZegoEffects.create(appId, appSign, applicationContext);
+if (effects == null) {
+    return;
+}
+// !mark(1:6)
+effects.setEventHandler(new ZegoEffectsEventHandler() {
+    @Override
+    public void onError(ZegoEffects instance, int code, String desc) {
+        android.util.Log.w("Effects", "SDK error: " + code);
+    }
+});
+```
+
+```java 2.x usage
+// !mark
+String authInfo = ZegoEffects.getAuthInfo(appSign, applicationContext);
+// !mark
+ZegoEffects effects = ZegoEffects.create(appId, appSign, license, applicationContext);
+```
+
+</CodeGroup>
+
+Import `ZegoEffects` from `im.zego.effects` and `ZegoEffectsEventHandler` from `im.zego.effects.callback`.
+
+## API Changes
+
+#### New Face Narrowing APIs
+
+Version 3.0 adds `enableNarrowFace` and `setNarrowFaceParam`.
+
+#### Instance Creation
+
+[create](../client-sdk/api-reference/class.mdx#create) now takes three parameters instead of four. If your application already uses the three-parameter API, keep the existing call.
+
+<CodeGroup>
+
+```java 3.0 usage
+// !mark
+ZegoEffects effects = ZegoEffects.create(appId, appSign, applicationContext);
+```
+
+```java 2.x usage
+// !mark
+ZegoEffects effects = ZegoEffects.create(appId, appSign, license, applicationContext);
+```
+
+</CodeGroup>
+
+#### Asset Registration
+
+Remove calls to `setResources` and `setModels`. Default assets load with the AAR.
+
+#### Authentication
+
+Version 3.0 removes `getAuthInfo` and the legacy license injection workflow.
+
+#### Device Performance Level
+
+Version 3.0 removes `getDeviceLevel`, `ZEGO_EFFECTS_DEVICE_LEVEL`, and `ZegoEffectsDeviceLevel`. Use [setAdvancedConfig](@setAdvancedConfig) to configure the performance level.
+
+<CodeGroup>
+
+```java 3.0 usage
+// Configure the performance level through setAdvancedConfig. See the API reference for fields.
+```
+
+```java 2.x usage
+// !mark
+int level = ZegoEffects.getDeviceLevel();
+```
+
+</CodeGroup>
+
+#### Background Mosaic
+
+Version 3.0 removes `enable*BackgroundMosaic`, `set*BackgroundMosaicParam`, `ZegoEffectsMosaicParam`, and `ZegoEffectsMosaicType`. Use background segmentation blur.
+
+<CodeGroup>
+
+```java 3.0 usage
+// !mark
+effects.enableChromaKeyBackgroundBlur(true);
+```
+
+```java 2.x usage
+// !mark
+effects.enableChromaKeyBackgroundMosaic(true);
+```
+
+</CodeGroup>
+
+#### Filter And Makeup API Signatures
+
+Replace `setFilter(String path)` with `setFilter(ZegoEffectsFilterType)`. For `setMakeup(String path)` and individual makeup effects, replace asset paths with enum values. The intensity and enable APIs stay the same.
+
+<CodeGroup>
+
+```java 3.0 usage
+// !mark
+effects.setFilter(ZegoEffectsFilterType.Night);
+// !mark
+effects.setMakeup(ZegoEffectsMakeupType.Lipstick);
+```
+
+```java 2.x usage
+// !mark
+effects.setFilter("/assets/filter/night");
+// !mark
+effects.setMakeup("/assets/makeup/lipstick");
+```
+
+</CodeGroup>
+
+## Asset And Model Changes
+
+### Built-In Default Assets
+
+The native libraries for each ABI in the AAR include the default models, effect assets, and shaders. The SDK loads them automatically during initialization.
+
+### Remove setResources And setModels
+
+Remove the calls and the associated code for building paths, copying assets, and setting permissions. These calls have no effect and may cause error 5000008 if the paths are invalid.
+
+### Select Filters And Makeup By Enum
+
+Built-in filters include Creamy, Brighten, Fresh, Autumn, Cool, Night, FilmLike, Sunset, Cozily, and Sweet. Makeup includes eyeliner, eyeshadow, eyelashes, blusher, lipstick, colored contacts, and makeup styles. Use the `None` enum value to clear a selection. See [Filters](../guides/filters.mdx) and [Makeup](../guides/makeups.mdx).
+
+```java
+effects.setFilter(ZegoEffectsFilterType.Night);
+ZegoEffectsFilterParam filterParam = new ZegoEffectsFilterParam();
+filterParam.intensity = 50;
+effects.setFilterParam(filterParam);
+```
+
+Background replacement still supports local images, videos, and image buffers.
+
+## Frame Processing And Effect Changes
+
+### In-Memory Frames
+
+Use [processImageBufferRGB](../client-sdk/api-reference/class.mdx#processimagebufferrgb) for RGB and [processImageBufferYUV](../client-sdk/api-reference/class.mdx#processimagebufferyuv) for YUV. The SDK writes the result back to the writable buffer. In 3.0, in-memory output is delayed by one frame.
+
+### Textures
+
+[processTexture](../client-sdk/api-reference/class.mdx#processtexture) supports Texture2D and OES. Initialize, process, and release on the same GL thread with the same EGLContext. The returned texture is valid only for the current frame. Avoid retaining it across frames.
+
+### YUV Planes
+
+I420 and YV12 use three planes. NV12 and NV21 use two. The width and height must be positive even numbers. Pass a writable `ByteBuffer[]` and each plane's valid byte count in format order. The SDK preserves the caller's `position`.
+
+
+## Removed Features And Behavior Changes
+
+| Item | Change |
+| --- | --- |
+| Clarity and virtual props | Unavailable in 3.0. Remove the associated calls. |
+| Background mosaic | Removed. Use background segmentation blur. |
+| Device performance level query | Removed. Use advanced configuration. |
+| Face slimming range | Changed from -100–100 to 0–100. |
+| In-memory frame timing | Output now lags by one frame instead of returning the current frame in place. |
+
+## FAQ
+
+<Accordion title="What if authentication fails?" defaultOpen="false">
+
+Check the AppID, AppSign, `applicationId`, and network. Error 5100001 indicates invalid parameters, 5100002 indicates a network problem, and 5100006 indicates an invalid application identity or a package name mismatch. See [Online authentication](../quick-starts/online-authentication.mdx).
+
+</Accordion>
+<Accordion title="Why is the output black or missing the effect?" defaultOpen="false">
+Verify that the width and height passed to [initEnv](../client-sdk/api-reference/class.mdx#initenv) match the input, the effect is enabled, and its intensity is above 0. For texture input, also verify that initialization, processing, and release use the same EGLContext.
+
+</Accordion>
+<Accordion title="What if I receive 5900008 or 5900009?" defaultOpen="false">
+Error 5900008 indicates that OpenGL ES 3.1 is unavailable, and 5900009 indicates a version earlier than Android 8.0. Both cases return a pass-through instance. Continue using the original frames. See [Android pass-through states](../error-codes.mdx#android-passthrough).
+
+</Accordion>
+<Accordion title="Can I still use the old asset paths?" defaultOpen="false">
+Filters and makeup now take built-in enum values, so the old path parameters fail to compile. A custom background still accepts a file or buffer.
+</Accordion>

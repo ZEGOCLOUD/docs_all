@@ -1,0 +1,181 @@
+# Upgrade Guide - Version 3.0
+
+---
+
+This guide shows how to upgrade the ZegoEffects SDK from 2.x to 3.0 in an iOS Objective-C project.
+
+<Note title="Upgrade scope">
+Version 3.0 includes breaking changes to license acquisition and asset registration. After upgrading, rebuild the application and run regression tests on the video and still-image pipelines.
+</Note>
+
+Follow [Integrate the SDK](../quick-starts/implement-basic-image-processing.mdx#integrate-the-sdk) to replace the previous SDK and update the project configuration.
+
+## Migrate Online Authentication
+
+### API Comparison
+
+| Item | 2.x | 3.0 |
+| --- | --- | --- |
+| Instance creation | `create:appSign:callback:` | [create:appSign:](../client-sdk/api-reference/class.mdx#createappsign) |
+| Authentication information | `getAuthInfo:` | The SDK obtains the license automatically |
+| License | Request it on the server, then pass it to `setLicense:` | The SDK obtains, caches, and renews it automatically |
+| Error notification | Creation callback or license workflow | `effects:errorCode:desc:` |
+
+### Remove getAuthInfo And The License Workflow
+
+Remove `getAuthInfo:`, the application server workflow that obtains the license, and the code that calls `setLicense:`. In 3.0, create the instance on a serial background queue and retain its event delegate:
+
+<CodeGroup>
+
+```objc 3.0 usage
+// !mark
+ZegoEffects *effects = [ZegoEffects create:appID appSign:appSign];
+if (effects == nil) {
+    return;
+}
+// !mark
+[effects setEventHandler:handler];
+```
+
+```objc 2.x usage
+// !mark
+NSString *authInfo = [ZegoEffects getAuthInfo:appSign];
+// !mark
+ZegoEffects *effects = [ZegoEffects create:appID appSign:appSign license:license];
+```
+
+</CodeGroup>
+
+Your application must hold a strong reference to `handler` because the SDK holds a weak reference to the delegate. The delegate must conform to the `ZegoEffectsEventHandler` protocol.
+
+### Error Callback
+
+The SDK delivers authentication errors on the main queue through `effects:errorCode:desc:`. If the first error occurs before the delegate is registered, the SDK can deliver it after registration. Use `errorCode` to route errors.
+
+### Initial Frame Pass-Through
+
+You can continue submitting frames while authentication is pending. If authentication ultimately fails or times out, the SDK notifies the delegate and passes the original frames through. The application can continue displaying the original frames. See [Error Codes](../error-codes.mdx) to troubleshoot.
+
+## API Changes
+
+#### Instance Creation
+
+[create:appSign:](../client-sdk/api-reference/class.mdx#createappsign) replaces `create:appSign:callback:`. It returns the instance synchronously and reports authentication results asynchronously. If your app already uses the new API, keep the existing call.
+
+#### Authentication
+
+Remove `getAuthInfo:` and `setLicense:`. The SDK uses the AppID, AppSign, and bundle ID to authenticate, cache the license, and renew it automatically.
+
+#### Asset Registration
+
+Remove calls to `setResources:` and `setModels:`. Default assets load with the framework.
+
+#### Video Frame Processing
+
+Continue using [processImageBuffer:](../client-sdk/api-reference/class.mdx#processimagebuffer). It accepts a readable and writable `CVPixelBufferRef` and writes the result back to the same buffer.
+
+#### Synchronous Processing
+
+Use the new [processImageBufferSync:](../client-sdk/api-reference/class.mdx#processimagebuffersync) API for a single image or when you need the result for the current video frame synchronously. Previous versions offered only the asynchronous `processImageBuffer:` API.
+
+<CodeGroup>
+
+```objc 3.0 usage
+// !mark
+[self.effects processImageBufferSync:pixelBuffer];
+```
+
+```objc 2.x usage
+// !mark
+[self.effects processImageBuffer:pixelBuffer];
+```
+
+</CodeGroup>
+
+#### Filter And Makeup APIs
+
+For `setFilter:`, `setMakeup:`, and APIs for individual makeup effects, replace asset paths with built-in style enum values. The intensity and enable APIs stay the same.
+
+<CodeGroup>
+
+```objc 3.0 usage
+// !mark
+[self.effects setFilter:ZegoEffectsFilterTypeNight];
+// !mark
+[self.effects setMakeup:ZegoEffectsMakeupTypeLipstick];
+```
+
+```objc 2.x usage
+// !mark
+[self.effects setFilter:@"/assets/filter/night"];
+// !mark
+[self.effects setMakeup:@"/assets/makeup/lipstick"];
+```
+
+</CodeGroup>
+
+## Asset And Model Changes
+
+### Built-In Default Assets
+
+Default models, effect assets, and shaders are bundled in the dynamic framework. The SDK loads them automatically during initialization. You can omit them from Copy Bundle Resources.
+
+### Remove setResources And setModels
+
+Remove the calls and the associated code for building paths, copying resources into the bundle, and setting permissions. These calls have no effect and may cause error 5000008 if the paths are invalid.
+
+### Select Filters And Makeup By Enum
+
+Built-in filters include Creamy, Brighten, Fresh, Autumn, Cool, Night, FilmLike, Sunset, Cozily, and Sweet. Makeup includes eyeliner, eyeshadow, eyelashes, blusher, lipstick, colored contacts, and makeup styles. Use the `None` enum value to clear a selection. See [Filters](../guides/filters.mdx) and [Makeup](../guides/makeups.mdx).
+
+```objc
+[self.effects setFilter:ZegoEffectsFilterTypeNight];
+ZegoEffectsFilterParam *param = [ZegoEffectsFilterParam new];
+param.intensity = 50;
+[self.effects setFilterParam:param];
+```
+
+Background replacement still accepts an absolute local file path or a pixel buffer.
+
+## Frame Processing And Effect Changes
+
+### CVPixelBuffer Video Frames
+
+For video, call `processImageBuffer:` on the same serial background queue, then use the same buffer for preview or publishing. The SDK supports BGRA, RGBA, and two-plane NV12. NV12 width and height must be even.
+
+### Still Images And Synchronous Processing
+
+Use `processImageBufferSync:` for a single image. To retry processing, keep the instance and original image and submit the image again. The SDK may return the original image while initial authentication is pending.
+
+```objc
+[self.effects processImageBufferSync:pixelBuffer];
+```
+
+### Buffer Lifetime
+
+If you dispatch processing to another queue, retain the `CVPixelBufferRef` until processing and submission finish. Releasing it early can corrupt the image or crash the application.
+
+## Removed Features And Behavior Changes
+
+| Item | Change |
+| --- | --- |
+| Asset registration | `setResources:` and `setModels:` have been removed. |
+| Authentication | `getAuthInfo:` and `setLicense:` are no longer required. |
+| Creation callback | The event delegate now delivers asynchronous notifications. |
+| Clarity and virtual props | Unavailable in 3.0. Remove the associated calls. |
+
+## FAQ
+
+<Accordion title="What if authentication fails?" defaultOpen="false">
+
+Check the AppID, AppSign, bundle ID, and network. Error 5100006 means the application identity is invalid or its bundle ID does not match the license configuration. Error 5100002 indicates a network problem, and 5100001 indicates invalid authentication parameters. For 5100005, an SDK authentication server error, contact ZEGOCLOUD Technical Support. See [Online authentication](../quick-starts/online-authentication.mdx).
+
+</Accordion>
+
+<Accordion title="Why are effects missing after successful creation?" defaultOpen="false">
+
+The SDK passes the original frames through while initial authentication is pending. Verify that the delegate is registered, the width and height passed to `initEnv:` are correct, the effect is enabled, and its intensity is above 0. Also check the error callback.
+
+</Accordion>
+
+

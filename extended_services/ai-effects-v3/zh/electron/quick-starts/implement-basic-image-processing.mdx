@@ -1,0 +1,215 @@
+# 实现图像处理 - 结合实时音视频 Express SDK 使用
+
+- - -
+
+ZegoEffects SDK 通过同一进程中的 [ZEGO Express SDK](https://doc-zh.zego.im/real-time-video-electron-js/client-sdk/download-sdk) 原生插件处理图像。本地图片和视频也可通过 Express 自定义采集进行美颜预览，无需 RTC 推流。
+
+## 前提条件
+
+- Windows x64 10 及以上 或 macOS 10.10 及以上（Apple Silicon、Intel），应用进程架构与 SDK 原生模块保持一致。
+- ZegoEffects SDK npm 包要求 Node.js 18 或以上版本。运行交付 Demo 或本页示例工程需要 Node.js 22.12 或以上版本。
+- 交付 Demo 的配置使用 Electron 44.9.3 和 [ZEGO Express Electron SDK](https://doc-zh.zego.im/real-time-video-electron-js/client-sdk/download-sdk)。
+- 已获取 AI 美颜授权，详情见 [在线鉴权](./online-authentication.mdx)。
+- RTC 项目与美颜项目可以使用相同或不同的 AppID，两套鉴权相互独立：Express 引擎使用 RTC 的 AppID 创建，美颜实例使用 `create` 传入的 `auth` 完成在线鉴权。
+
+<Note title="术语说明">
+- **ZegoEffects**：即构 AI 美颜 SDK。
+- **交付包**：交付包中的本地 npm 安装包包含 Windows 和 macOS 的 SDK 原生模块、默认模型和资源。
+</Note>
+
+## 集成 SDK
+
+### 新建项目（可选）
+
+<Accordion title="如果已创建项目，可略过此步。" defaultOpen="false">
+
+在开发目录初始化 npm 项目，安装与目标环境匹配的 Electron。将应用入口设置为项目的 Electron 主进程脚本。
+
+</Accordion>
+
+### 集成 Express SDK
+
+请单独安装 [ZEGO Express Electron SDK](/real-time-video-electron-js/quick-start/integrating-sdk)。如需复现交付 Demo，安装其使用的版本。
+
+```bash
+npm install zego-express-engine-electron@3.25.0-51516.1302
+```
+
+按[创建引擎](/real-time-video-electron-js/quick-start/implementing-video-call#createEngine)完成初始化。以下示例中的 `rtc` 为已经创建的 Express 引擎。
+
+### 导入 SDK
+
+<Steps>
+<Step title="获取 SDK">
+
+从 [下载 SDK 和 Demo](../downloads.mdx) 获取 Electron V3 交付包。
+
+</Step>
+<Step title="解压 SDK">
+
+从总包中提取 `zego-effects-sdk-版本.tgz`，Windows 和 macOS 使用同一个 npm 包。
+
+</Step>
+<Step title="添加 SDK 引用">
+
+在项目根目录安装本地包，并在持有 Express 引擎的进程加载。
+
+```bash
+npm install ./path/to/zego-effects-sdk-版本.tgz
+```
+
+```js
+const { ZegoEffects } = require('zego-effects-sdk');
+console.log(ZegoEffects.getVersion());
+```
+
+</Step>
+</Steps>
+
+### 设置权限
+
+应用使用摄像头、麦克风时，根据目标系统配置对应权限。SDK 和 Express 插件句柄在同一进程内使用，UI 可通过 IPC 更新参数或接收状态。
+
+### 配置打包
+
+含 ZegoEffects SDK 的依赖安装和打包步骤应在 Windows x64 或对应的 macOS（x64／arm64）环境执行。使用 CI 时，为这些步骤选择相应的 Windows 或 macOS runner。
+
+使用 asar 打包时，将 `node_modules/zego-effects-sdk/prebuilds/**/*` 加入 `asarUnpack`，并保留包内 `runtime-manifest.json`。验证实际打包后应用的 SDK 版本和插件回调。
+
+## 运行示例源码
+
+准备 Node.js 22.12 或以上版本。在自己的 Electron 工程中按本页步骤安装 SDK，并将下方的 [实现步骤](#使用步骤) 中的示例接入持有 Express 引擎的进程。准备 Express RTC 项目配置和美颜授权，然后运行应用并开启摄像头预览。开启磨皮并比较效果，在打包后的应用中确认原生插件可以加载、处理首帧并正常退出。
+
+如需直接体验预览和美颜效果，请参见 [下载 SDK 和 Demo](../downloads.mdx#获取体验-demo)。
+
+## 使用步骤
+
+### API 调用时序
+
+下面以摄像头预览为例。创建 Promise 成功表示实例已交付，鉴权错误通过实例的 `error` 事件通知。SDK 和 Express 引擎在同一进程运行。
+
+```mermaid
+sequenceDiagram
+    participant App as Electron 应用
+    participant SDK as ZegoEffects SDK
+    participant RTC as ZEGO Express SDK
+    App->>SDK: await ZegoEffects.create
+    SDK-->>App: Promise 交付实例，后台进行在线鉴权
+    App->>SDK: on('error', listener)
+    App->>SDK: await initEnv(width, height)
+    App->>SDK: setSmooth / enableSmooth
+    App->>RTC: enableCustomVideoProcessing
+    App->>SDK: getEffectsPlugin
+    SDK-->>App: 返回原生插件句柄
+    App->>RTC: registerCustomVideoProcessPlugin
+    loop 逐帧处理
+        RTC->>SDK: 将采集帧交给原生插件
+        SDK-->>RTC: 交回供预览或推流的帧
+    end
+    App->>RTC: 停止输入并注销插件
+    App->>SDK: await unInitEnv
+    App->>SDK: await destroy
+```
+
+### 1. 创建 Effects 对象
+
+<Steps>
+<Step title="创建实例">
+
+在持有 Express 引擎的进程调用 [create](../client-sdk/api-reference/class.mdx#create)，传入 AppID、AppSign 和可写的私有缓存路径。等待 Promise 返回实例。详情请参考[在线鉴权](./online-authentication.mdx)。
+
+</Step>
+<Step title="监听错误">
+
+取得实例后立即调用 `on('error', listener)`，创建失败由 Promise 拒绝报告，后台鉴权失败由错误事件报告。
+
+</Step>
+</Steps>
+
+### 2. 初始化 Effects 对象
+
+<Steps>
+<Step title="初始化处理环境">
+
+用实际采集宽高调用 [initEnv](../client-sdk/api-reference/class.mdx#initenv)，等待初始化完成。
+
+实际尺寸在开始预览后由 Express 上报，可在 `onPublisherVideoSizeChanged` 回调中取得 `{ width, height }`，不要沿用主观设定的分辨率。输入尺寸变化时，先停止提交帧并等待 `unInitEnv` 完成，再按新尺寸重新调用 `initEnv`。
+
+</Step>
+<Step title="开启所需效果">
+
+例如，调用 [setSmooth](../client-sdk/api-reference/class.mdx#setsmooth) 将磨皮强度设为 50，再调用 [enableSmooth](../client-sdk/api-reference/class.mdx#enablesmooth) 开启磨皮。其他效果见[美颜](../guides/face-beautification.mdx)、[美型](../guides/shape-retouch.mdx)和[背景分割](../guides/background-segmentation.mdx)。
+
+</Step>
+</Steps>
+
+### 3. 处理图像
+
+在与美颜实例相同的进程中启用 Express 自定义视频处理，并注册 `getEffectsPlugin()` 返回的插件。以下示例接管一个尚未启用自定义视频处理的通道，完成注册后，再启动该通道的预览或推流。
+
+```js
+const { ZegoEffects } = require('zego-effects-sdk');
+
+// rtc 是同一进程中已经创建的 Express 引擎，width 和 height 为实际输入尺寸。
+async function attachEffects(rtc, auth, width, height) {
+  const channel = 0; // Express 推流通道索引，单路使用 0
+  const effects = await ZegoEffects.create({ auth });
+  effects.on('error', ({ code, operation }) => {
+    console.warn('Effects SDK error', code, operation);
+  });
+  let initialized = false;
+  let processingRequested = false;
+  let registrationAttempted = false;
+
+  async function detachEffects() {
+    if (registrationAttempted) {
+      rtc.registerCustomVideoProcessPlugin(0, channel);
+      registrationAttempted = false;
+    }
+    if (processingRequested) {
+      rtc.enableCustomVideoProcessing(false, channel);
+      processingRequested = false;
+    }
+    try {
+      if (initialized) {
+        await effects.unInitEnv();
+        initialized = false;
+      }
+    } finally {
+      await effects.destroy();
+    }
+  }
+
+  try {
+    await effects.initEnv(width, height);
+    initialized = true;
+    effects.setSmooth({ intensity: 50 });
+    effects.enableSmooth(true);
+    const plugin = effects.getEffectsPlugin();
+    processingRequested = true;
+    rtc.enableCustomVideoProcessing(true, channel);
+    registrationAttempted = true;
+    rtc.registerCustomVideoProcessPlugin(plugin, channel);
+  } catch (error) {
+    try {
+      await detachEffects();
+    } catch (cleanupError) {
+      throw new AggregateError([error, cleanupError], 'Failed to attach and clean up Effects');
+    }
+    throw error;
+  }
+
+  // 停止预览、推流及对应视频输入后，调用返回的函数。
+  return detachEffects;
+}
+```
+
+### 4. 释放资源
+
+停止预览、推流和对应的视频输入，等待已提交的处理结束后调用示例返回的 `detachEffects`。注销插件并关闭本次开启的自定义视频处理后，依次等待 `unInitEnv` 和 `destroy` 完成。如果插件注销或通道恢复失败，请保持通道停止，排查 Express 错误后再重新接入。
+
+## 相关文档
+
+- [如何获取 SDK 的堆栈信息？](https://doc-zh.zego.im/faq/ai-effects-stacktrace)
+- [如何获取 SDK 的日志信息？](https://doc-zh.zego.im/faq/ai-effects-logs)
+- [配置设备性能等级](/ai-effects-electron/v3/guides/configure-device-performance-levels)
