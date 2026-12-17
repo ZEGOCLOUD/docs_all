@@ -172,7 +172,7 @@ function Slider({autoPlay, beforeLabel, afterLabel, before, foreground, children
     const phase = Math.asin(position / 50 - 1);
     const start = performance.now();
     function tick(time) {
-      setPosition(50 + 50 * Math.sin(phase + (time - start) * Math.PI / 4000));
+      setPosition(50 + 50 * Math.sin(phase + (time - start) * Math.PI / 3000));
       frame.current = requestAnimationFrame(tick);
     }
     frame.current = requestAnimationFrame(tick);
