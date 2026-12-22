@@ -383,25 +383,29 @@ def resolve(f, url, label):
 
 
 pattern = re.compile(
-    r"""(?:https?://[\w. -]+)?(?:/?article|/en|/zh)/api\?doc=([^\s"'<>\\)]*)"""
+    r"""(?:https?://[\w. -]+)?(?:/?article|/en|/zh)/api\?+doc(?:=|%3D|%253D)([^\s"'<>\\)]*)""",
+    re.IGNORECASE,
 )
 
 
 def scan():
-    for f in sorted(refs):
-        text = files.get(f, "")
-        if "api?doc=" not in text:
+    # Source YAML can reintroduce stale links when server MDX is regenerated.
+    # Report these and malformed links for review without rewriting them.
+    sources = {
+        p for ext in ("yaml", "yml") for p in glob.glob("**/*." + ext, recursive=True)
+    }
+    for f in sorted(set(refs) | sources):
+        text = Path(f).read_text() if f in sources else files.get(f, "")
+        if "api?" not in text.lower():
             continue
         for m in pattern.finditer(text):
-            if "~" not in m[1]:
-                continue
             pre = text[max(0, m.start() - 300) : m.start()]
             label = re.search(r"\[([^\n\[]+)\]\($", pre)
             html = re.search(r"^[^>]*>([^<]+)</a>", text[m.end() : m.end() + 250])
             label = (label or html)[1].strip() if label or html else ""
             new, status = (
                 resolve(f, m[0], label)
-                if "/article/api?doc=" in m[0]
+                if f not in sources and "/article/api?doc=" in m[0] and "~" in m[1]
                 else ("", "variant")
             )
             if new.startswith("https://") and args.live:
