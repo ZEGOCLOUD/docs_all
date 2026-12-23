@@ -1,0 +1,82 @@
+# 按消息跳过服务端回调
+
+- - -
+
+<Warning title="使用前请联系 ZEGO 技术支持开通">
+**按消息跳过服务端回调的功能默认关闭。** 如需使用，请联系 ZEGO 技术支持为当前应用开通。开通前，即使将 `isDisableServerPreSendCallback` 或 `isDisableServerPostSendCallback` 设为 `true`，配置也不会生效，无法跳过相应的服务端回调。
+</Warning>
+
+从 ZIM SDK 3.4.0 起，您可以在发送或编辑单条消息时，分别指定是否跳过[消息发送前回调](/zim-server/callbacks/message-not-sent-yet)和[消息发送后回调](/zim-server/callbacks/message-sent)。
+
+例如，业务后台需要在发送前审核每条消息，但无需在发送后重复保存已记录的消息。此时可以保留发送前回调，仅对已记录的消息跳过发送后回调。
+
+## 配置前检查
+
+1. 确认 ZEGO 技术支持已为当前应用开通按消息跳过服务端回调的功能。
+2. 在 [ZEGO 控制台](https://console.zego.im/) 中确认当前应用已配置相应的[回调地址](https://doc-zh.zego.im/console/service-configuration/im/call-callback-config)。
+3. 客户端登录 ZIM SDK，准备好要发送或编辑的消息。
+
+<Warning title="注意">
+如果业务后台通过发送前回调审核内容或校验发送权限，请保留该回调。跳过后，业务后台无法通过本次回调拦截消息。
+</Warning>
+
+## 选择要跳过的回调
+
+发送消息时使用 `ZIMMessageSendConfig`，编辑消息时使用 `ZIMMessageEditConfig`。两种配置使用相同的字段。下表仅适用于已开通跳过功能、已配置两类回调且本次操作可触发两类回调的情况。
+
+| 预期行为 | `isDisableServerPreSendCallback` | `isDisableServerPostSendCallback` |
+| --- | --- | --- |
+| 保留两类回调 | `false` | `false` |
+| 仅跳过发送前回调 | `true` | `false` |
+| 仅跳过发送后回调 | `false` | `true` |
+| 跳过两类回调 | `true` | `true` |
+
+以上字段控制 ZIM 服务端向业务后台发起的请求。客户端仍需处理 SDK 返回的发送或编辑结果。
+
+## 发送消息时跳过发送后回调
+
+用户 A 向用户 B 发送一条文本消息。将以下配置传给 [sendMessage](@sendMessage)，保留发送前审核。完整的消息发送流程请参考[收发消息](./Send%20and%20receive%20messages.mdx)。
+
+```java
+ZIMMessageSendConfig config = new ZIMMessageSendConfig();
+config.isDisableServerPreSendCallback = false;
+config.isDisableServerPostSendCallback = true;
+
+ZIMTextMessage message = new ZIMTextMessage("会议室已预订");
+zim.sendMessage(message, peerUserID, ZIMConversationType.PEER, config,
+    new ZIMMessageSentFullCallback() {
+        @Override
+        public void onMessageAttached(ZIMMessage message) {}
+
+        @Override
+        public void onMessageSent(ZIMMessage message, ZIMError errorInfo) {
+            if (errorInfo.code != ZIMErrorCode.SUCCESS) {
+                // 提示用户发送失败。
+                return;
+            }
+            // 更新消息的发送状态。
+        }
+    });
+```
+
+## 编辑消息时指定回调
+
+编辑时，请在本次调用的配置中指定要跳过的回调。以下示例中，用户 A 修改自己发送的文本消息，仍保留发送前审核。示例中的 `originalMessage` 是已发送的 `ZIMTextMessage`，`editCallback` 是业务侧实现的 `ZIMMessageSentFullCallback`。可编辑的消息类型和回调实现请参考[编辑消息](./Edit%20messages.mdx)。
+
+```java
+originalMessage.message = "会议室已改为 302";
+ZIMMessageEditConfig editConfig = new ZIMMessageEditConfig();
+editConfig.isDisableServerPreSendCallback = false;
+editConfig.isDisableServerPostSendCallback = true;
+zim.editMessage(originalMessage, editConfig, editCallback);
+```
+
+## 验证回调结果
+
+1. 将两个字段都设为 `false`，发送一条可通过审核的文本消息。确认业务后台收到两类回调。
+2. 将 `isDisableServerPostSendCallback` 改为 `true`，发送另一条可通过审核的文本消息。确认接收方收到消息，业务后台仅收到发送前回调。
+3. 使用新的配置对象，将两个字段都设为 `false`，再次发送消息。确认业务后台恢复收到两类回调。
+
+如果第 1 步未收到预期回调，请检查回调地址和消息类型。
+
+如果第 2 步仍收到发送后回调，请先联系 ZEGO 技术支持确认当前应用是否已开通此功能。确认已开通后，再检查传给 `sendMessage` 的配置对象中 `isDisableServerPostSendCallback` 是否为 `true`。
