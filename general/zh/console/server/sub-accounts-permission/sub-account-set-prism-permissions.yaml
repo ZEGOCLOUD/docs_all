@@ -1,0 +1,141 @@
+openapi: 3.0.0
+info:
+  title: ZEGO Console OpenAPI
+  version: 1.0.0
+servers:
+  - url: https://console-api.zego.im
+paths:
+  /openapi/v1:
+    post:
+      tags:
+        - sub-accounts-permission
+      summary: subAccountSetPrismPermissions
+      description: |
+        设置指定子账号的星图菜单权限。**客户端必须提交该子账号的完整模块和菜单列表，不能只提交有变化的菜单。**
+
+        授权数组不能省略或传 `null`。示例假设子账号只有一个模块和一个菜单。
+
+        请使用当前主账号下已有子账号的 ID，不能使用主账号 ID。
+
+        1. 使用目标子账号的 `user_id` 调用 `listPrismMenuPermissions`，不要省略 `user_id`，否则查到的是主账号权限。
+        2. 保留所有模块和菜单，只修改需要调整的 `is_check`。禁止通过省略菜单或提交空数组来撤销权限。清空授权时将所有菜单的 `is_check` 设为 `2`。查询结果为 `null` 或空数组时不要提交更新。
+        3. 提交后用同一 `user_id` 再次查询，按 `type` 和 `menu_id` 核对结果。
+
+        请按[调用方式](/console-server/accessing-server-apis)生成鉴权请求头。
+      operationId: sub-account-set-prism-permissions
+      parameters:
+        - $ref: ../shared-components.yaml#/components/parameters/AccessKeyId
+        - $ref: ../shared-components.yaml#/components/parameters/AccessTimestamp
+        - $ref: ../shared-components.yaml#/components/parameters/AccessNonce
+        - $ref: ../shared-components.yaml#/components/parameters/AccessSignature
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                action:
+                  type: string
+                  description: 固定为 `subAccountSetPrismPermissions`
+                  enum:
+                    - subAccountSetPrismPermissions
+                user_id:
+                  type: integer
+                  description: 当前主账号下的子账号 ID，必须是正整数
+                  format: int64
+                  minimum: 1
+                permissions:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      type:
+                        type: integer
+                        description: 模块编号，正整数
+                        minimum: 1
+                      type_name:
+                        type: string
+                        description: 模块名称
+                      menu_list:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            menu_id:
+                              type: integer
+                              description: 菜单编号，正整数
+                              format: int64
+                              minimum: 1
+                            menu_name:
+                              type: string
+                              description: 菜单名称
+                            is_check:
+                              type: integer
+                              description: '`1` 勾选，`2` 取消'
+                              enum:
+                                - 1
+                                - 2
+                          required:
+                            - menu_id
+                            - is_check
+                        description: 当前模块的完整菜单列表
+                        minItems: 1
+                    required:
+                      - type
+                      - menu_list
+                  description: '`listPrismMenuPermissions` 返回的完整模块列表，模块和菜单元素不能为 `null`'
+                  minItems: 1
+              required:
+                - action
+                - user_id
+                - permissions
+              example:
+                action: subAccountSetPrismPermissions
+                user_id: 20001
+                permissions:
+                  - type: 1
+                    type_name: 星图
+                    menu_list:
+                      - menu_id: 1
+                        menu_name: 查看【通话洞察】
+                        is_check: 1
+      responses:
+        '200':
+          description: 设置星图菜单权限成功
+          headers:
+            X-Request-Id:
+              $ref: ../shared-components.yaml#/components/headers/RequestId
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user_id:
+                    type: integer
+                    description: 已设置星图菜单权限的子账号 ID
+                    format: int64
+                example:
+                  user_id: 20001
+        '400':
+          description: InvalidParameter.InvalidValue：检查子账号 ID、模块和菜单编号、数组元素及 is_check 取值。
+          headers:
+            X-Request-Id:
+              $ref: ../shared-components.yaml#/components/headers/RequestId
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: ../shared-components.yaml#/components/schemas/Error
+                example:
+                  request_id: example-123
+                  code: InvalidParameter.InvalidValue
+                  message: invalid parameter value
+        '401':
+          $ref: ../shared-components.yaml#/components/responses/Unauthorized
+        '403':
+          $ref: ../shared-components.yaml#/components/responses/Forbidden
+        '429':
+          $ref: ../shared-components.yaml#/components/responses/TooManyRequests
+        '500':
+          $ref: ../shared-components.yaml#/components/responses/InternalError

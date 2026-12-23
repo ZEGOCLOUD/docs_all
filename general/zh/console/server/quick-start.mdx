@@ -1,0 +1,153 @@
+# 快速开始
+---
+
+本文以只读接口 `listApps` 为例，实现查询应用列表，验证密钥、授权和签名，此操作不会修改账号数据。
+
+## 1. 获取 API Key
+
+1. 用**主账号**登录控制台，进入 **账号信息 → 密钥管理**。
+2. 点击 **创建 API Key**，填写名称，生成 Access Key 和 Access Secret 并保存。
+
+<Warning title="注意">
+如果使用子账号，请联系主账号管理员完成创建密钥操作。
+</Warning>
+
+## 2. 配置接口授权
+
+1. 在该密钥所在行点击 **编辑接口授权**，勾选需要调用的接口并保存。首次测试请勾选 `listApps`，每个操作需要单独授权，创建密钥后还需完成这一步。重新授权时，请确认所有要保留的接口都已勾选。
+2. 点击 **查看明文**，复制同一行的完整 Access Key 和 Access Secret。
+
+## 3. 运行示例
+
+请求地址为 `https://console-api.zego.im/openapi/v1`，以下示例代码已填好地址。在服务端设置环境变量（以下为 Shell 示例，生产环境请通过密钥管理系统注入）：
+
+```bash
+export OPENAPI_KEY='替换为完整的 Access Key'
+export OPENAPI_SECRET='替换为完整的 Access Secret'
+```
+
+选择以下的示例代码，将对应代码保存到本地，在设置环境变量的同一终端运行：
+
+| 示例               | 运行环境   | 运行命令          |
+| ------------------ | ---------- | ----------------- |
+| Python  | Python 3.6+  | 保存为 `demo.py` ，运行 `python3 demo.py` |
+| Node.js | Node.js 18+| 保存为 `demo.mjs`，运行 `node demo.mjs`   |
+| Go | Go 1.16+ | 保存为 `demo.go`，运行 `go run demo.go` |
+
+<Note title="说明">
+以下示例代码仅使用标准库，调用其他操作时，替换请求体并重新签名。
+</Note>
+
+<CodeGroup>
+
+```python title="Python"
+import hashlib, hmac, json, os, secrets, time
+from urllib.error import HTTPError
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+payload = {"action": "listApps", "page": 1, "page_size": 10}
+body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+secret = os.environ["OPENAPI_SECRET"].encode("utf-8")
+timestamp = str(int(time.time()))
+nonce = secrets.token_hex(16)
+signed = f"{timestamp}\n{nonce}\n".encode() + body
+signature = hmac.new(secret, signed, hashlib.sha256).hexdigest()
+req = Request("https://console-api.zego.im/openapi/v1", data=body, method="POST", headers={
+    "Content-Type": "application/json",
+    "Access-Key-Id": os.environ["OPENAPI_KEY"],
+    "Access-Timestamp": timestamp,
+    "Access-Nonce": nonce,
+    "Access-Signature": signature,
+})
+try:
+    with build_opener(NoRedirect()).open(req, timeout=10) as resp:
+        print(resp.status, resp.headers.get("X-Request-Id"), json.load(resp))
+except HTTPError as err:
+    print(err.code, err.headers.get("X-Request-Id"), err.read().decode("utf-8"), err.headers.get("Retry-After"))
+    raise SystemExit(1)
+```
+
+```js title="JavaScript"
+import { createHmac, randomBytes } from 'node:crypto';
+
+const { OPENAPI_KEY, OPENAPI_SECRET } = process.env;
+const body = JSON.stringify({ action: 'listApps', page: 1, page_size: 10 });
+const timestamp = String(Math.floor(Date.now() / 1000));
+const nonce = randomBytes(16).toString('hex');
+const signature = createHmac('sha256', OPENAPI_SECRET).update(`${timestamp}\n${nonce}\n${body}`).digest('hex');
+const res = await fetch('https://console-api.zego.im/openapi/v1', {
+  method: 'POST', body, redirect: 'error', signal: AbortSignal.timeout(10000),
+  headers: {
+    'Content-Type': 'application/json',
+    'Access-Key-Id': OPENAPI_KEY,
+    'Access-Timestamp': timestamp,
+    'Access-Nonce': nonce,
+    'Access-Signature': signature,
+  },
+});
+console.log(res.status, res.headers.get('X-Request-Id'), await res.text());
+if (res.status !== 200) {
+  console.error('Retry-After', res.headers.get('Retry-After'));
+  process.exitCode = 1;
+}
+```
+
+```go title="Go"
+package main
+
+import (
+    "crypto/hmac"
+    "crypto/rand"
+    "crypto/sha256"
+    "encoding/hex"
+    "fmt"
+    "io"
+    "log"
+    "net/http"
+    "os"
+    "strings"
+    "time"
+)
+
+func main() {
+    body := `{"action":"listApps","page":1,"page_size":10}`
+    timestamp := fmt.Sprint(time.Now().Unix())
+    var random [16]byte
+    if _, err := rand.Read(random[:]); err != nil { log.Fatal(err) }
+    nonce := hex.EncodeToString(random[:])
+    mac := hmac.New(sha256.New, []byte(os.Getenv("OPENAPI_SECRET")))
+    mac.Write([]byte(timestamp + "\n" + nonce + "\n" + body))
+    req, err := http.NewRequest("POST", "https://console-api.zego.im/openapi/v1", strings.NewReader(body))
+    if err != nil { log.Fatal(err) }
+    req.Header.Set("Content-Type", "application/json")
+    req.Header.Set("Access-Key-Id", os.Getenv("OPENAPI_KEY"))
+    req.Header.Set("Access-Timestamp", timestamp)
+    req.Header.Set("Access-Nonce", nonce)
+    req.Header.Set("Access-Signature", hex.EncodeToString(mac.Sum(nil)))
+    client := &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
+        return http.ErrUseLastResponse
+    }}
+    res, err := client.Do(req)
+    if err != nil { log.Fatal(err) }
+    defer res.Body.Close()
+    data, err := io.ReadAll(res.Body)
+    if err != nil { log.Fatal(err) }
+    fmt.Println(res.StatusCode, res.Header.Get("X-Request-Id"), string(data))
+    if res.StatusCode != 200 { log.Fatal("Retry-After: ", res.Header.Get("Retry-After")) }
+}
+```
+</CodeGroup>
+
+## 4. 验证调用结果
+
+示例会输出 HTTP 状态码、请求 ID 和响应体。收到 HTTP `200` 且响应体包含 `total`、`page` 和 `list` 即表示调用成功：
+
+```json
+{"total":1,"page":1,"list":[{"app_id":10001,"project_name":"在线课堂","status":1}]}
+```
+
+没有应用时返回 `{"total":0,"page":1,"list":[]}`，同样表示成功。若结果不符合预期，请查看[错误码](./error-code.mdx)。

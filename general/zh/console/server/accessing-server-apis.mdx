@@ -1,0 +1,87 @@
+# 调用方式
+---
+## 请求方式
+
+所有接口能力均通过向 `https://console-api.zego.im/openapi/v1` 发送 `POST` 请求执行。请求体采用 UTF-8 编码的 JSON 对象，其中必填字段 `action` 为区分大小写的字符串，其他参数与其位于同一层级。调用时无需登录 Cookie 或主账号 ID。
+
+## 公共请求头
+
+| 请求头             | 必填值                                                                                         |
+| ------------------ | ---------------------------------------------------------------------------------------------- |
+| `Content-Type`     | `application/json`                                                                             |
+| `Access-Key-Id`    | 完整 Access Key，保留 `ak_` 前缀                                                               |
+| `Access-Timestamp` | 当前 Unix 时间戳，十进制整数，单位为秒，不是毫秒。与服务器时间相差不能超过 300 秒              |
+| `Access-Nonce`     | 每次请求用安全随机数生成器生成 16 字节，转成 32 个小写十六进制字符（`0-9`、`a-f`），不带连字符 |
+| `Access-Signature` | HMAC-SHA256 签名，64 个小写十六进制字符                                                        |
+
+四个 `Access-` 请求头各传一次，值不能为空，不加引号或 `Bearer` 前缀。
+
+## 签名算法
+
+| 凭据                                        | 用途                                                                                                                              |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Access Key（`access_key`）                  | `ak_` 开头，共 16 个字符。原样放入 `Access-Key-Id` 请求头。                                                                       |
+| Access Secret（`access_secret`）            | `sk_` 开头，共 32 个字符。仅在自己的服务端计算签名，**不要发送 Secret**。                                                         |
+| Backup Access Secret（`access_secret_bak`） | 可选，格式与主密钥相同，值不能与主密钥相同。配置后可用主密钥或备用密钥中的任意一个签名，两者共用同一个 Access Key。每次只用一个。 |
+
+请妥善保存密钥。不要把 Secret 写进网页、移动端、代码仓库或日志。不要在 HTTP/HTTPS 请求中传输 Secret。
+
+1. 将包含 `action` 的 JSON 请求体序列化一次，得到实际要发送的 UTF-8 字节 `body`。
+2. 生成时间戳 `timestamp` 和随机串 `nonce`，分别作为 `Access-Timestamp` 和 `Access-Nonce` 的值。用同一组值构造签名原文：
+
+    ```text
+    timestamp + "\n" + nonce + "\n" + body
+    ```
+
+    两个 `\n` 都表示单字节换行符 LF（`0x0A`），不是字面字符 `\` 和 `n`，也不是 `\r\n`。不要在 `body` 后额外追加换行。请求方法、URL、Access Key 和请求头名称不参与签名。
+3. 用完整 Secret 的 UTF-8 字节作为密钥，对上述原文计算 HMAC-SHA256。将结果转为小写十六进制字符串，写入 `Access-Signature`，不要用 Base64。
+4. 发送四个鉴权头和第 1 步的 `body`。**不要把签名原文当作请求体，也不要重新序列化 JSON**。空格、字段顺序或中文转义发生变化都会导致验签失败。
+
+## 本地核对签名
+
+使用虚构的 Secret `sk_01234567890123456789012345678`，对以下三行内容签名（最后一行末尾无换行）：
+
+```text
+1797408000
+0123456789abcdef0123456789abcdef
+{"action":"listApps","page":1,"page_size":10}
+```
+
+计算结果应与下面的 `Access-Signature` 一致。固定时间戳和 Nonce 仅供离线核对，实际调用请使用[多语言调用示例](./accessing-server-apis.mdx#多语言调用示例)动态生成。
+
+```http
+POST /openapi/v1 HTTP/1.1
+Host: console-api.zego.im
+Content-Length: 45
+Content-Type: application/json
+Access-Key-Id: ak_0123456789012
+Access-Timestamp: 1797408000
+Access-Nonce: 0123456789abcdef0123456789abcdef
+Access-Signature: 1c31c06ddd29958f44822cbfccb09986fc639819f25f9ff9e14c55cc0046ac58
+
+{"action":"listApps","page":1,"page_size":10}
+```
+
+## 公共响应说明
+
+OpenAPI 网关的成功和失败响应都带有 `X-Request-Id` 响应头。建议统一从该响应头读取并记录请求 ID，方便排查问题。失败时，响应体中的 `request_id` 与响应头的值相同。
+
+- HTTP `200` 表示成功。查询直接返回 JSON 对象或数组，没有 `data` 外层。不同操作的成功响应结构见[接口参考](./overview.mdx)。
+- 其他状态请按[错误处理](./error-code.mdx)读取 `code`、`message` 和 `request_id`。不要用响应体是否为空或是否包含 `code` 判断成功。
+
+## 调用频率限制
+
+具体频率限制以客户和接口的实际配置为准。
+
+超过限额时，网关返回 HTTP `429` 和错误码 `RequestLimit.Exceeded`，响应头 `Retry-After` 表示再次请求前至少需要等待的**秒数**。例如：
+
+```http
+HTTP/1.1 429 Too Many Requests
+Retry-After: 2
+```
+
+此时请至少等待 2 秒，再重新签名并发送请求。批量任务应同时降低该操作的并发量，避免多个调用方一起重试。
+
+## 幂等性与重试策略
+
+Nonce 用于防止请求重放，不是业务幂等键。每次重试都要使用当前时间戳、生成新的 `Access-Nonce` 并重新计算签名，不要直接重发原请求。

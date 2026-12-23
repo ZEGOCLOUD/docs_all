@@ -1,0 +1,118 @@
+openapi: 3.0.0
+info:
+  title: ZEGO Console OpenAPI
+  version: 1.0.0
+servers:
+  - url: https://console-api.zego.im
+paths:
+  /openapi/v1:
+    post:
+      tags:
+        - manage-sub-accounts
+      summary: subAccountCreate
+      description: |
+        通过邮箱创建子账号。系统会自动向该邮箱发送邀请邮件，邮件内包含初始密码，接口不返回密码。
+
+        子账号可使用初始密码立即登录，**默认没有权限**。请继续在 [API 概览](/console-server/overview) 中选择相应接口设置子账号权限。请求超时或返回 HTTP `500` 时，先用 `subAccountList` 核对完整邮箱，再决定是否重试。
+
+        请按[调用方式](/console-server/accessing-server-apis)生成鉴权请求头。
+      operationId: sub-account-create
+      parameters:
+        - $ref: ../shared-components.yaml#/components/parameters/AccessKeyId
+        - $ref: ../shared-components.yaml#/components/parameters/AccessTimestamp
+        - $ref: ../shared-components.yaml#/components/parameters/AccessNonce
+        - $ref: ../shared-components.yaml#/components/parameters/AccessSignature
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                action:
+                  type: string
+                  description: 固定为 `subAccountCreate`
+                  enum:
+                    - subAccountCreate
+                email:
+                  type: string
+                  description: 有效邮箱地址，去掉首尾空白后不能为空
+                  format: email
+                contacts:
+                  type: string
+                  description: 联系人，去掉首尾空白后不能为空
+              required:
+                - action
+                - email
+                - contacts
+              example:
+                action: subAccountCreate
+                email: lee@example.com
+                contacts: 小李
+      responses:
+        '200':
+          description: 创建子账号成功
+          headers:
+            X-Request-Id:
+              $ref: ../shared-components.yaml#/components/headers/RequestId
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user_id:
+                    type: integer
+                    description: 新创建的子账号 ID
+                    format: int64
+                example:
+                  user_id: 20001
+        '400':
+          description: InvalidParameter.InvalidValue：检查邮箱格式和联系人。
+          headers:
+            X-Request-Id:
+              $ref: ../shared-components.yaml#/components/headers/RequestId
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: ../shared-components.yaml#/components/schemas/Error
+                example:
+                  request_id: example-123
+                  code: InvalidParameter.InvalidValue
+                  message: invalid parameter value
+        '401':
+          $ref: ../shared-components.yaml#/components/responses/Unauthorized
+        '403':
+          description: |-
+            OperationDenied.LimitExceeded：子账号名额已用完。系统先检查名额，再判断邮箱是否已存在。
+            Authorization.ActionNotGranted：请为当前 API Key 授予此接口的调用权限。
+          headers:
+            X-Request-Id:
+              $ref: ../shared-components.yaml#/components/headers/RequestId
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: ../shared-components.yaml#/components/schemas/Error
+                example:
+                  request_id: example-123
+                  code: OperationDenied.LimitExceeded
+                  message: sub-account limit exceeded
+        '409':
+          description: Conflict.ResourceAlreadyExists：邮箱已被注册。
+          headers:
+            X-Request-Id:
+              $ref: ../shared-components.yaml#/components/headers/RequestId
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: ../shared-components.yaml#/components/schemas/Error
+                example:
+                  request_id: example-123
+                  code: Conflict.ResourceAlreadyExists
+                  message: resource already exists
+        '429':
+          $ref: ../shared-components.yaml#/components/responses/TooManyRequests
+        '500':
+          $ref: ../shared-components.yaml#/components/responses/InternalError
