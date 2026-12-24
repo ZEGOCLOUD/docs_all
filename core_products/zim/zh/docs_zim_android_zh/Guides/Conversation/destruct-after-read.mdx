@@ -2,34 +2,55 @@
 
 - - -
 
-从 ZIM SDK 3.4.0 起，您可以为单聊会话设置阅后即焚时长。接收方读完附带回执的消息并成功上报已读后，发送方和接收方的所有设备使用同一个销毁截止时间。
+## 功能简介
 
-例如，用户 A 发送消息，用户 B 先在手机上阅读，稍后在电脑上打开会话。电脑应显示剩余时间，不能从打开会话时重新计时。
+阅后即焚是指消息自接收方成功上报已读时开始计时，达到指定时长后自动销毁。
 
-如需从发送时开始计时，即使对方未读也到期删除，请参考[设置会话消息定时销毁](./Message%20destruct.mdx)。
+ZIM 支持为单聊会话设置阅后即焚时长。设置后，附带回执的消息在未读期间不计时。接收方阅读消息并成功上报已读后，收发双方的各台设备以同一销毁时间计算剩余时长。
 
-## 1. 设置会话的阅后即焚时长
+<Note title="说明">
 
-用户登录 ZIM SDK 后，调用 `setConversationMessageDestructAfterReadDuration` 设置单聊会话的阅后即焚时长。请在设置成功后再发送消息。
+- ZIM SDK 自 3.4.0 版本起支持此功能。
+- 如需从消息发送时开始计时，请参考[设置会话消息定时销毁](./Message%20destruct.mdx)。
 
-## 2. 发送附带回执的消息
+</Note>
 
-用户 A 发送消息时，将 `ZIMMessageSendConfig.hasReceipt` 设为 `true`。以下示例中，`peerUserID` 为用户 B 的用户 ID，`sendCallback` 为业务侧实现的 `ZIMMessageSentFullCallback`。
+## 前提条件
 
-```java
+- 收发双方均已完成 ZIM SDK 初始化和用户登录，详情请参考[收发消息](../Messaging/Send%20and%20receive%20messages.mdx)。
+- 发送的消息支持回执，详情请参考[消息回执](../Messaging/Read%20receipts.mdx)。
+
+## 实现流程
+
+### 设置阅后即焚时长
+
+调用 [setConversationMessageDestructAfterReadDuration](@setConversationMessageDestructAfterReadDuration) 接口，设置指定单聊会话的阅后即焚时长。设置成功后，发送方即可发送附带回执的消息。
+
+{/* 待确认（SDK 3.4.0）：核对设置接口签名、时长单位及取值范围、关闭方式、结果回调和失败处理后，补充 API 链接及 Java 调用示例。 */}
+
+### 发送附带回执的消息
+
+发送方调用 [sendMessage](@sendMessage) 接口时，将 [ZIMMessageSendConfig](@-ZIMMessageSendConfig) 的 `hasReceipt` 字段设置为 `true`，为本条消息开启回执。
+
+以下以发送单聊文本消息为例，`peerUserID` 为接收方的用户 ID，`sendCallback` 为业务侧实现的 [ZIMMessageSentFullCallback](@-ZIMMessageSentFullCallback) 回调。
+
+<CodeGroup>
+```java title="示例代码"
 ZIMMessageSendConfig config = new ZIMMessageSendConfig();
 config.hasReceipt = true;
 ZIMTextMessage message = new ZIMTextMessage("请核对本次预约信息");
 zim.sendMessage(message, peerUserID, ZIMConversationType.PEER, config, sendCallback);
 ```
+</CodeGroup>
 
-## 3. 在用户阅读后上报已读
+### 上报消息已读
 
-用户 B 的客户端应在消息内容实际展示给用户后，再调用 [sendMessageReceiptsRead](@sendMessageReceiptsRead)。如果收到消息就上报已读，用户可能还没看到消息，倒计时就已开始。
+接收方在用户阅读消息后，调用 [sendMessageReceiptsRead](@sendMessageReceiptsRead) 接口上报已读。若客户端在收到消息时立即上报已读，消息可能在用户阅读前开始倒计时。
 
-以下示例中，`receivedMessage` 是用户 B 收到并已阅读的消息，`senderUserID` 是用户 A 的用户 ID。
+以下示例中，`receivedMessage` 为已阅读的消息，`senderUserID` 为发送方的用户 ID。
 
-```java
+<CodeGroup>
+```java title="示例代码"
 ArrayList<ZIMMessage> messages = new ArrayList<>();
 messages.add(receivedMessage);
 zim.sendMessageReceiptsRead(messages, senderUserID, ZIMConversationType.PEER,
@@ -43,29 +64,37 @@ zim.sendMessageReceiptsRead(messages, senderUserID, ZIMConversationType.PEER,
                 // 本次仅上报一条消息。失败时保留待上报状态，稍后重试。
                 return;
             }
-            // 已读上报成功，使用 SDK 返回的销毁时间更新界面。
+            // 本条消息已成功上报已读。
         }
     });
 ```
+</CodeGroup>
 
-更多回执状态和接口说明请参考[消息回执](../Messaging/Read%20receipts.mdx)。
+上报结果需同时根据回调中的 `errorInfo` 和 `errorMessageIDs` 判断。若接口调用失败，或当前消息 ID 包含在失败列表中，业务侧应保留该消息的待上报状态。
 
-## 4. 展示倒计时并移除消息
+### 计算消息剩余时长
 
-获取消息的 `destructTime` 后，使用同一时间基准计算剩余时长。不要在每台设备上分别按收到回调的时间启动固定时长的计时器。
+{/* 待确认（SDK 3.4.0）：收发双方分别通过哪个回调或查询接口获取更新后的 destructTime？核对读取方式、时间单位和 SDK 当前时间来源。下例沿用原文的毫秒值计算方式。 */}
 
-```java
-// destructTime 和 SDK 当前时间戳均为毫秒。
+获取 [ZIMMessage](@-ZIMMessage) 的 `destructTime` 字段后，使用消息销毁时间减去当前时间，计算剩余时长。为保证多端倒计时一致，各端应以消息销毁时间为准，避免从收到回调时重新计时。
+
+<CodeGroup>
+```java title="示例代码"
+// 本例假设 destructTime 和 sdkTimestamp 已统一为同一时间基准下的毫秒值。
 if (destructTime > 0) {
     long remainingMs = Math.max(0L, destructTime - sdkTimestamp);
     long remainingSeconds = (remainingMs + 999L) / 1000L;
     // 更新当前消息的倒计时。
 }
 ```
+</CodeGroup>
 
-在已有的 `ZIMEventHandler` 中处理 [onMessageDeleted](@onMessageDeleted)。收到阅后即焚事件时，停止对应消息的倒计时并从界面移除消息。无需再次调用 `deleteMessages`。
+### 处理消息删除通知
 
-```java
+在 `ZIMEventHandler` 中监听 [onMessageDeleted](@onMessageDeleted) 回调。收到阅后即焚对应的删除通知后，停止相关消息的倒计时，并从消息列表中移除对应消息，无需再次调用 `deleteMessages` 接口。
+
+<CodeGroup>
+```java title="示例代码"
 @Override
 public void onMessageDeleted(ZIM zim, ZIMMessageDeletedInfo info) {
     if (info.messageDeleteType == ZIMMessageDeleteType.MESSAGES_DESTRUCTED_AFTER_READ) {
@@ -77,14 +106,15 @@ public void onMessageDeleted(ZIM zim, ZIMMessageDeletedInfo info) {
     // 保留对其他删除类型的处理。
 }
 ```
+</CodeGroup>
 
 ## 验证接入结果
 
-使用两个测试账号，让接收方同时登录两台设备。在测试会话中仅开启阅后即焚。
+以下以用户 A 向用户 B 发送单聊文本消息为例。用户 B 同时登录手机和电脑，测试会话仅开启阅后即焚。
 
 | 操作 | 预期结果 |
 | --- | --- |
-| A 发送一条附带回执的文本消息，B 保持未读 | 消息不会因阅后即焚而开始倒计时 |
-| B 在手机上阅读并成功上报已读 | 双方以同一截止时间显示倒计时 |
-| 到期前，B 在电脑上打开同一条消息 | 电脑显示剩余时长，截止时间保持不变 |
-| 到达截止时间 | 双方在线设备移除对应消息，其他消息不受影响 |
+| 用户 A 发送一条附带回执的消息，用户 B 保持未读 | 消息未开始倒计时 |
+| 用户 B 在手机上阅读消息并成功上报已读 | 收发双方按同一销毁时间显示倒计时 |
+| 消息销毁前，用户 B 在电脑上查看该消息 | 电脑显示剩余时长，消息销毁时间不变 |
+| 到达消息销毁时间 | 收发双方的在线设备均移除该消息，其他消息不受影响 |
