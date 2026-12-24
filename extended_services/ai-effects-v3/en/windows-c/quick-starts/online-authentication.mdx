@@ -1,0 +1,55 @@
+# Online Authentication
+
+---
+
+The ZegoEffects SDK uses your AppID and AppSign to authenticate online. It automatically obtains, validates, caches, and renews the license.
+
+## Prerequisites
+
+Create a project in the [ZEGOCLOUD Console](https://console.zego.im), then contact ZEGOCLOUD Technical Support to enable AI Effects and obtain the project's AppID and AppSign.
+
+<Warning title="Note">
+Distribute the AppSign through controlled channels. Keep it out of logs and source control.
+</Warning>
+
+The SDK must reach the ZEGOCLOUD authentication service for online authentication. Allow the required domains and ports on corporate networks or firewalls. Contact ZEGOCLOUD Technical Support for the list of domains. Blocked access typically results in network error `5100002`.
+
+
+## Create An Instance And Register An Error Callback
+
+Call [zego_effects_ext_create_online](../client-sdk/api-reference/class.mdx#zego_effects_ext_create_online). A return value of `0` means the function has provided the handle. Then call `zego_register_error_callback` to register an error callback. If the initial authentication error has already occurred, the SDK delivers it after registration. The callback can run on a worker thread or the calling thread. Dispatch lifecycle operations such as destroying the instance to your application thread.
+
+```c
+#include <stddef.h>
+#include <stdio.h>
+#include "zego_effects_ext.h"
+
+static void on_effects_error(zef_handle effects, int code, const char *desc) {
+    (void)effects;
+    (void)desc;
+    fprintf(stderr, "Effects SDK error: %d\n", code);
+}
+
+int start_online(zef_handle *effects, unsigned long long app_id,
+                 const char *app_sign, const char *cache_dir) {
+    const struct zego_effects_ext_auth_config config = {
+        .struct_size = sizeof(config),
+        .app_id = app_id,
+        .app_sign = app_sign,
+        .cache_dir = cache_dir,
+        .enable_reporting = 0,
+    };
+    *effects = NULL;
+    int code = zego_effects_ext_create_online(effects, &config);
+    if (code == 0) {
+        zego_register_error_callback(*effects, on_effects_error);
+    }
+    return code;
+}
+```
+
+On Windows, use a private, writable, persistent absolute cache path encoded in UTF-8 and leave `bundle_id` empty. The SDK uses `cache_dir` to cache online authentication results and renewal information, excluding model and asset files. Keep the cache directory in place while the SDK is running. Set `enable_reporting` to `1` to report authentication results and usage statistics. Reports omit `app_sign`, plain-text licenses, and image data. Set it to `0` to disable reporting. This setting affects usage statistics and how usage is counted for billing. The SDK has up to 40 seconds at startup to obtain the initial online license.
+
+## Next Steps
+
+After obtaining the instance and registering the error callback, [implement image processing](./implement-basic-image-processing.mdx) on your application processing thread. You can submit frames while initial authentication is pending. If authentication ultimately fails or times out, the SDK passes the original frames through. For troubleshooting, see [Common error codes](../error-codes.mdx).

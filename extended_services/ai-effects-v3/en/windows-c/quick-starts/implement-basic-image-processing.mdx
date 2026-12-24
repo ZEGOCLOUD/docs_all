@@ -1,0 +1,201 @@
+# Implement Image Processing - Standalone
+
+- - -
+
+This guide shows how to integrate the ZegoEffects SDK, create an instance, initialize the processing environment, and process input images.
+
+## Prerequisites
+
+- Install Visual Studio 2019 (16.11 or later) or Visual Studio 2022. Select the "Desktop development with C++" workload and use the MSVC v142 or v143 x64 toolset. Older toolsets fail to link `ZegoEffects.lib`.
+- Windows 10 or later on x64. Build the application for x64. The SDK does not support x86 or ARM64.
+- To test camera input, have a working camera available.
+- Obtain an AI Effects license. See [Online authentication](./online-authentication.mdx).
+
+<Note title="Terminology">
+- **ZegoEffects** is the ZEGOCLOUD AI Effects SDK.
+- **Distribution package** contains SDK headers, import libraries, runtime DLLs, and a demo.
+</Note>
+
+## Integrate The SDK
+
+### Create A Project (Optional)
+
+<Accordion title="Create a new project. Skip this step if you are integrating the SDK into an existing project." defaultOpen="false">
+1. Open Microsoft Visual Studio and select "File > New > Project".
+<Frame width="512" height="auto" caption=""><img src="https://doc-media.zego.im/sdk-doc/Pics/Windows/ZegoExpressEngine/Common/add_project_1.png" /></Frame>
+2. In the new project window, select "MFC App" as the project type, enter a project name, choose where to save the project, and click "OK".
+<Frame width="512" height="auto" caption=""><img src="https://doc-media.zego.im/sdk-doc/Pics/Windows/ZegoExpressEngine/Common/add_project_2.png" /></Frame>
+3. In the MFC application window, select "Dialog based" under "Application type", then click "Finish".
+<Frame width="512" height="auto" caption=""><img src="https://doc-media.zego.im/sdk-doc/Pics/Windows/ZegoExpressEngine/Common/add_project_3.png" /></Frame>
+</Accordion>
+
+### Add The SDK
+
+1. Get the SDK from [Download the SDK and demo](../downloads.mdx).
+2. Extract the SDK and copy the required directories to your project.
+
+    ```text
+    SDK
+    ├── include       C header files
+    ├── lib/x64       ZegoEffects.lib for linking
+    └── bin/x64       Runtime DLLs
+    ```
+
+### Configure Project Properties
+
+In Solution Explorer, right-click the project name and select "Properties". Make the following changes on the project properties page, then click "OK".
+
+1. Add `SDK/include` to the header search path.
+Go to "Configuration Properties > C/C++ > General" and add `SDK/include` to "Additional Include Directories".
+<Frame width="512" height="auto" caption=""><img src="https://doc-media.zego.im/sdk-doc/Pics/Windows/ZegoExpressEngine/Common/project_property_1.png" /></Frame>
+
+2. Add the "lib" directory to the library search path.
+Go to "Configuration Properties > Linker > General" and add `SDK/lib/x64` to "Additional Library Directories".
+<Frame width="512" height="auto" caption=""><img src="https://doc-media.zego.im/sdk-doc/Pics/Windows/ZegoExpressEngine/Common/project_property_2.png" /></Frame>
+
+3. Specify "ZegoEffects.lib" as a library to link.
+Go to "Configuration Properties > Linker > Input" and add "ZegoEffects.lib" to "Additional Dependencies".
+<Frame width="512" height="auto" caption=""><img src="https://doc-media.zego.im/sdk-doc/Pics/AI_Vision/QuickStarts/integration_Windows_1.png" alt="integration_Windows_1.png"/></Frame>
+
+4. Copy all DLLs from `SDK/bin/x64`, including the bundled VC++ runtime, to the same directory as the application EXE and distribute them with the application.
+
+## Run The Sample Code
+
+<Steps>
+<Step title="Add SDK resources">
+
+Extract the entire ZIP archive. To run the demo, keep the runtime libraries and assets in `Demo/x64` in their original locations relative to the executable.
+
+</Step>
+<Step title="Open the project in an IDE">
+
+To test from source, create an x64 C/C++ console project in Visual Studio and [integrate the SDK](#integrate-the-sdk). Add the minimal example from [Implementation](#implementation) to the project.
+
+</Step>
+<Step title="Configure authentication">
+
+Prepare an AppID and AppSign for Windows. The example function accepts an online authentication configuration. For the graphical demo, specify a local authorization JSON file using `--auth-config` or `FX_AUTH_CONFIG`.
+
+</Step>
+<Step title="Build and run">
+
+Supply a tightly packed BGRA frame with its actual dimensions. Build and run the sample, then check the output. You can also open `Demo/x64/ZegoEffectsDemo.exe`, select an image, video, or camera, and enable skin smoothing.
+
+</Step>
+</Steps>
+
+## Implementation
+
+### API Sequence
+
+A return value of 0 from the creation function means a handle is available. Register the callback, then initialize the processing environment. The SDK authenticates online in the background and passes the original frames through if authentication ultimately fails or times out.
+
+```mermaid
+sequenceDiagram
+    participant App as Windows application
+    participant SDK as ZegoEffects SDK
+    App->>SDK: zego_effects_ext_create_online
+    SDK-->>App: Return 0 and provide the handle, then authenticate in the background
+    App->>SDK: zego_register_error_callback
+    Note over App,SDK: Report final authentication failures through the error callback
+    App->>SDK: zego_effects_init_env
+    App->>SDK: zego_effects_set_smooth_param / zego_effects_enable_smooth
+    alt Video
+        loop Process each frame
+            App->>SDK: zego_effects_ext_process_image_buffer_rgb or<br/>zego_effects_ext_process_image_buffer_yuv
+            SDK-->>App: Return the frame result and write valid output back to the buffer
+        end
+    else Single image
+        App->>SDK: zego_effects_ext_process_photo_rgb or<br/>zego_effects_ext_process_photo_yuv
+        SDK-->>App: Return the current image result and write valid output back to the buffer
+    end
+    App->>SDK: zego_effects_uninit_env
+    App->>SDK: zego_effects_destroy
+```
+
+### 1. Create The Effects Object
+
+<Steps>
+<Step title="Prepare the online authentication configuration">
+
+Set the AppID, AppSign, private writable cache path, and the configuration structure's `struct_size`. See [Online authentication](./online-authentication.mdx).
+
+</Step>
+<Step title="Create the instance and register the callback">
+
+Call [zego_effects_ext_create_online](../client-sdk/api-reference/class.mdx#zego_effects_ext_create_online). When it returns 0, call [zego_register_error_callback](../client-sdk/api-reference/class.mdx#zego_register_error_callback) immediately. Dispatch application operations triggered by the error callback to your application thread.
+
+</Step>
+</Steps>
+
+### 2. Initialize The Effects Object
+
+<Steps>
+<Step title="Initialize the processing environment">
+
+Call [zego_effects_init_env](../client-sdk/api-reference/class.mdx#zego_effects_init_env) with the actual width and height of the input image. You can reuse the instance and processing environment for the same video. In this example, `effects` is the valid handle obtained through online authentication.
+
+```c
+zego_effects_init_env(effects, width, height);
+```
+
+</Step>
+<Step title="Enable effects">
+
+For example, call [zego_effects_set_smooth_param](../client-sdk/api-reference/class.mdx#zego_effects_set_smooth_param) to set skin smoothing intensity to 50, then call [zego_effects_enable_smooth](../client-sdk/api-reference/class.mdx#zego_effects_enable_smooth) to enable it. For other effects, see [Face beautification](../guides/face-beautification.mdx), [Face shape retouch](../guides/shape-retouch.mdx), and [Background segmentation](../guides/background-segmentation.mdx).
+
+```c
+struct zego_effects_smooth_param smooth = { .intensity = 50 };
+zego_effects_set_smooth_param(effects, &smooth);
+zego_effects_enable_smooth(effects, true);
+```
+
+</Step>
+</Steps>
+
+### 3. Process Images
+
+| Use case | Input formats | Processing API |
+| --- | --- | --- |
+| RGB video frame | BGRA32, RGBA32 | [zego_effects_ext_process_image_buffer_rgb](../client-sdk/api-reference/class.mdx#zego_effects_ext_process_image_buffer_rgb) |
+| YUV video frame | I420, YV12, NV12, NV21 | [zego_effects_ext_process_image_buffer_yuv](../client-sdk/api-reference/class.mdx#zego_effects_ext_process_image_buffer_yuv) |
+| Single RGB image | BGRA32, RGBA32 | [zego_effects_ext_process_photo_rgb](../client-sdk/api-reference/class.mdx#zego_effects_ext_process_photo_rgb) |
+| Single YUV image | I420, YV12, NV12, NV21 | [zego_effects_ext_process_photo_yuv](../client-sdk/api-reference/class.mdx#zego_effects_ext_process_photo_yuv) |
+
+Use the existing instance to process one BGRA32 image synchronously. Pass a valid `result` pointer and tightly packed, writable pixel data. A return value of `0` means the result was populated. Use the written output only if `result.code` is `0` and `result.disposition` is `ZEF_EXT_FRAME_OUTPUT_VALID`. The SDK may return `ZEF_EXT_FRAME_PASSTHROUGH` during initial authentication. You can use the original image and retain the instance for later processing.
+
+```c
+#include "zego_effects_ext.h"
+
+int process_bgra_photo(zef_handle effects, unsigned char *bgra, unsigned int bytes,
+                       int width, int height,
+                       struct zego_effects_ext_process_result *result) {
+    const struct zego_effects_video_frame_param frame = {
+        .width = width,
+        .height = height,
+        .format = zego_effects_video_frame_format_bgra32,
+    };
+    result->struct_size = sizeof(*result);
+    return zego_effects_ext_process_photo_rgb(effects, bgra, bytes, frame, result);
+}
+```
+
+#### Process YUV Images
+
+Use `zego_effects_ext_process_image_buffer_yuv` for video and `zego_effects_ext_process_photo_yuv` for a single image. Provide three planes for I420 or YV12 and two planes for NV12 or NV21. The input width and height must be positive even numbers.
+
+When an extended processing call succeeds, check both `code` and `disposition` to determine whether to use the written output. Video output may correspond to the previous frame.
+
+### 4. Release Resources
+
+Stop input and wait for submitted processing tasks to finish before releasing the processing environment and SDK instance.
+
+```c
+zego_effects_uninit_env(effects);
+zego_effects_destroy(&effects);
+```
+
+## Related Documentation
+
+- [How do I obtain SDK stack traces?](https://doc-zh.zego.im/faq/ai-effects-stacktrace)
+- [How do I obtain SDK logs?](https://doc-zh.zego.im/faq/ai-effects-logs)

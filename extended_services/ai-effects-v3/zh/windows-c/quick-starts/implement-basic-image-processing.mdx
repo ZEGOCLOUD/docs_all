@@ -6,10 +6,15 @@
 
 ## 前提条件
 
-- 安装 Visual Studio 及其 C/C++ 开发工具，选择 x64 构建。
-- Windows 10 或以上的 x64 系统。
+- 安装 Visual Studio 2019（16.11 及以上）或 Visual Studio 2022，勾选“使用 C++ 的桌面开发”工作负载，并使用 MSVC v142/v143 x64 工具集。工具集过旧会导致 `ZegoEffects.lib` 链接失败。
+- Windows 10 或以上，仅支持 x64 架构（不支持 x86/ARM64），应用应按 x64 构建。
 - 如需验证摄像头输入，请准备可用的摄像头。
 - 已获取 AI 美颜授权，详情见 [在线鉴权](./online-authentication.mdx)。
+
+<Note title="术语说明">
+- **ZegoEffects**：即构 AI 美颜 SDK。
+- **交付包**：交付包包含 SDK 头文件、导入库、运行时 DLL 和 Demo。
+</Note>
 
 ## 集成 SDK
 
@@ -26,7 +31,7 @@
 
 ### 导入 SDK
 
-1. 请在 [下载 SDK 和 Demo](../downloads.mdx) 页面获取 SDK。
+1. 前往 [下载 SDK 和 Demo](../downloads.mdx) 页面获取 SDK。
 2. 解压 SDK，将所需目录复制到项目中。
 
     ```text
@@ -54,111 +59,30 @@
 
 4. 将 `SDK/bin/x64` 中的全部 DLL（包括随包提供的 VC++ 运行库）复制到应用 EXE 同级目录，并随应用一起分发。
 
-### 使用 CMake 集成（可选）
-
-安装 CMake 3.20 或更高版本，以及包含 C++ 桌面开发工具的 Visual Studio。新建 `CMakeLists.txt` 和 `main.c`，将解压得到的 `SDK` 目录放在同一级。SDK 在其他位置时，可在配置命令中通过 `-DZEGO_EFFECTS_SDK_DIR="<SDK 目录>"` 指定。
-
-`CMakeLists.txt`
-
-```cmake
-cmake_minimum_required(VERSION 3.20)
-project(EffectsExample LANGUAGES C)
-
-set(ZEGO_EFFECTS_SDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/SDK" CACHE PATH
-    "Path to the extracted ZegoEffects SDK directory")
-
-add_executable(effects_example main.c)
-target_compile_options(effects_example PRIVATE $<$<C_COMPILER_ID:MSVC>:/utf-8>)
-target_include_directories(effects_example PRIVATE "${ZEGO_EFFECTS_SDK_DIR}/include")
-target_link_libraries(effects_example PRIVATE "${ZEGO_EFFECTS_SDK_DIR}/lib/x64/ZegoEffects.lib")
-
-add_custom_command(TARGET effects_example POST_BUILD
-    COMMAND "${CMAKE_COMMAND}" -E copy_directory
-        "${ZEGO_EFFECTS_SDK_DIR}/bin/x64"
-        "$<TARGET_FILE_DIR:effects_example>"
-    VERBATIM
-)
-```
-
-MSVC 使用 `/utf-8` 读取 SDK 头文件。构建后，CMake 会将运行时 DLL 复制到可执行文件所在目录。
-
-`main.c`
-
-```c
-#include <stdio.h>
-#include "zego_effects.h"
-
-int main(void) {
-    const char *version = zego_effects_get_version();
-    if (!version || !*version) {
-        return 1;
-    }
-    puts(version);
-    return 0;
-}
-```
-
-在项目目录运行以下 PowerShell 命令。示例使用 Visual Studio 2019，请按实际安装版本选择生成器。
-
-```powershell
-cmake -S . -B build -G "Visual Studio 16 2019" -A x64
-cmake --build build --config Release
-.\build\Release\effects_example.exe
-```
-
-程序打印 SDK 版本号后，可按下文[使用步骤](#实现步骤)接入在线鉴权和图像处理。
-
-## 导入资源和模型
-
-为实现美颜、美型、美妆、背景分割和人脸检测等功能，ZegoEffects SDK 在处理过程中加载对应的模型和资源。
-
-### 实现流程
+## 运行示例源码
 
 <Steps>
-<Step title="获取资源和模型">
+<Step title="添加 SDK 资源">
 
-从 [下载 SDK 和 Demo](../downloads.mdx) 获取 SDK。默认模型、效果资源和着色器已经封装在 `ZegoEffects.dll` 中。
-
-<Note title="说明">
-默认模型与资源随 SDK 提供，初始化时由 SDK 加载。
-</Note>
+完整解压 ZIP。直接体验时保持 `Demo/x64` 中的运行库和素材与可执行文件的相对位置。
 
 </Step>
-<Step title="选择内置效果或准备背景文件">
+<Step title="使用 IDE 打开项目">
 
-使用 SDK 提供的枚举选择内置滤镜和美妆。替换背景时提供应用可读取的本地文件绝对路径。
+如需从源码验证，在 Visual Studio 中新建 x64 C/C++ 控制台项目并 [集成 SDK](#集成-sdk)。将 [实现图像处理](#使用步骤) 的最小示例加入项目。
 
 </Step>
-<Step title="加载资源和模型">
+<Step title="配置鉴权信息">
 
-默认资源随 SDK 初始化。滤镜、美妆和背景的设置分别见[滤镜](../guides/filters.mdx)、[美妆](../guides/makeups.mdx)和[背景分割](../guides/background-segmentation.mdx)。
+准备适用于 Windows 的 AppID 和 AppSign。示例函数接收在线配置。图形 Demo 可通过 `--auth-config` 或 `FX_AUTH_CONFIG` 指定本机授权 JSON 文件。
+
+</Step>
+<Step title="编译运行">
+
+输入一帧紧密排列的 BGRA 图像与真实宽高，编译运行示例并检查输出。也可打开 `Demo/x64/ZegoEffectsDemo.exe`，选择图片、视频或摄像头后开启磨皮。
 
 </Step>
 </Steps>
-
-### 支持的模型和资源
-
-| 模型或资源 | 用途 | 加载方式 |
-| --- | --- | --- |
-| 美颜美型通用资源 | 磨皮、美白、红润、牙齿美白等 | SDK 内置 |
-| 人脸检测及关键点模型 | 人脸检测、美型和美妆定位 | SDK 内置 |
-| 人像分割模型 | 人物与背景分离 | SDK 内置 |
-| 肤色预设 | 肤色调整 | SDK 内置，按预设标识选择 |
-| 滤镜、美妆 | 调色和上妆 | SDK 内置，按枚举选款 |
-| 自定义背景 | 背景替换 | 应用传入文件绝对路径 |
-
-<a id="运行示例源码"></a>
-<a id="run-demo"></a>
-
-## 运行体验 Demo
-
-Windows 交付包中的体验 Demo 仅包含可执行文件和运行资源。完整解压 ZIP，保持 `Demo/x64` 中的文件目录结构，打开 `Demo/x64/ZegoEffectsDemo.exe`。
-
-在 Demo 中填写适用于 Windows 的 AppID 和 AppSign，启动后选择图片、视频或摄像头，调节磨皮强度并与原画面对比。
-
-如需自己编译验证，请在 Visual Studio 中新建 x64 C/C++ 控制台项目，按[集成 SDK](#集成-sdk)配置依赖，并参考下文[使用步骤](#实现步骤)中的最小处理示例。
-
-<a id="实现步骤"></a>
 
 ## 使用步骤
 
@@ -194,7 +118,7 @@ sequenceDiagram
 <Steps>
 <Step title="准备在线鉴权配置">
 
-填写 AppID、AppSign、应用私有的可写缓存路径以及配置结构体的 `struct_size`。详见[在线鉴权](./online-authentication.mdx)。
+填写 AppID、AppSign、应用私有的可写缓存路径以及配置结构体的 `struct_size`。详情请参考[在线鉴权](./online-authentication.mdx)。
 
 </Step>
 <Step title="创建实例并注册回调">
@@ -271,10 +195,7 @@ zego_effects_uninit_env(effects);
 zego_effects_destroy(&effects);
 ```
 
-## 结合 Express SDK
-
-在 Express 的[自定义视频前处理](/real-time-video-windows-cpp/video/custom-video-preprocessing)中选择与 SDK 输入匹配的内存帧格式。在采集回调中处理可写缓冲区，保留对应帧的时间戳，再将图像交回 Express。使用 C 扩展接口时，请根据 `disposition` 选择处理后的画面或原图。
-
 ## 相关文档
 
-[如何获取 SDK 的日志信息？](https://doc-zh.zego.im/faq/ai-effects-logs)
+- [如何获取 SDK 的堆栈信息？](https://doc-zh.zego.im/faq/ai-effects-stacktrace)
+- [如何获取 SDK 的日志信息？](https://doc-zh.zego.im/faq/ai-effects-logs)

@@ -1,23 +1,175 @@
-# 3.0 版本升级指南
+# 升级指南 - 3.0 版本
 
-本指南适用于从 iOS Objective-C SDK 2.2.9 升级到 3.0。
+---
 
-## 替换 SDK 和资源
+本文介绍如何将 iOS Objective-C 项目使用的 ZegoEffects SDK 从 2.x 升级到 3.0。
 
-替换为 `SDK/ZegoEffects.xcframework`，在 Xcode 中配置 Embed & Sign。最低支持 iOS 13.0。默认模型、效果资源和着色器已随框架交付，可移除旧版复制和通过 `setResources:`、`setModels:` 注册默认资源的代码。
+<Note title="升级范围">
+3.0 包含不兼容变更，旧版鉴权取证和资源注册已调整，升级后需重新编译并回归视频与静态图链路。
+</Note>
 
-## 迁移在线鉴权
+请按 [集成 SDK](../quick-starts/implement-basic-image-processing.mdx#集成-sdk) 替换旧版 SDK 并更新项目配置。
 
-将 `create:appSign:callback:` 改为 [create:appSign:](../client-sdk/api-reference/class.mdx#createappsign)。已使用该入口的应用可沿用原调用。获取实例后立即注册并持有事件代理，通过 `effects:errorCode:desc:` 在主队列接收鉴权错误。
+## 在线鉴权迁移
 
-移除调用 `getAuthInfo:` 生成授权信息的流程。SDK 使用 AppID 和 AppSign 自动取证、缓存和续期。确认应用的 Bundle ID 与授权配置一致。首次鉴权期间可提交帧，最终失败或超时后 SDK 透传原帧。
+### 新旧入口对照
 
-## 更新帧处理和效果
+| 项目 | 2.x | 3.0 |
+| --- | --- | --- |
+| 创建实例 | `create:appSign:callback:` | [create:appSign:](../client-sdk/api-reference/class.mdx#createappsign) |
+| 授权信息 | `getAuthInfo:` | SDK 自动取证 |
+| License | 服务器申请后 `setLicense:` 注入 | SDK 自动获取、缓存和续期 |
+| 错误通知 | 创建回调或 License 流程 | `effects:errorCode:desc:` |
 
-- 旧版的视频调用 `processImageBuffer:` 可以沿用，从同一个可写的 `CVPixelBufferRef` 读取结果。开启视频配对后，写回画面可能来自上一帧。处理单张照片或需要同步处理当前帧时，使用 [processImageBufferSync:](../client-sdk/api-reference/class.mdx#processimagebuffersync)。
-- 使用旧版 `processWithTextureId:width:height:` 的应用，应改为传入可读写的 BGRA、RGBA 或 NV12 像素缓冲区。
-- 将 `setFilter:`、`setMakeup:` 及各单项妆效的素材路径换成内置款式枚举，继续通过各自的参数接口设置强度。详见[滤镜](../guides/filters.mdx)和[美妆](../guides/makeups.mdx)。背景替换仍可使用本地文件或像素缓冲区。
+### 移除 getAuthInfo 与 License 流程
 
-## 验证升级
+删除 `getAuthInfo:`、业务服务器换取 License 的专用链路及 `setLicense:` 注入代码。3.0 只需在后台串行队列创建实例并持有事件代理：
 
-按[快速开始](../quick-starts/implement-basic-image-processing.mdx)验证在线鉴权、视频和静态图像输出以及资源释放。初始化或鉴权失败时检查[错误码](../error-codes.mdx)。
+<CodeGroup>
+```objc 新版本用法
+// !mark
+ZegoEffects *effects = [ZegoEffects create:appID appSign:appSign];
+if (effects == nil) {
+    return;
+}
+// !mark
+[effects setEventHandler:handler];
+```
+
+```objc 旧版本用法
+// !mark
+NSString *authInfo = [ZegoEffects getAuthInfo:appSign];
+// !mark
+ZegoEffects *effects = [ZegoEffects create:appID appSign:appSign license:license];
+```
+</CodeGroup>
+
+应用必须强引用 `handler`，SDK 对代理使用弱引用。代理需遵循 `ZegoEffectsEventHandler` 协议。
+
+### 错误回调
+
+鉴权错误通过 `effects:errorCode:desc:` 在主队列交付，早于代理注册的首次错误可在注册后补发。错误分流以 `errorCode` 为准。
+
+### 首帧透传
+
+鉴权等待期间可继续提交帧。最终失败或超时后 SDK 通过代理通知并透传原帧，应用保持原画面并按[常见错误码](../error-codes.mdx)排查。
+
+## 接口变更
+
+#### 创建接口
+
+`create:appSign:callback:` 由 [create:appSign:](../client-sdk/api-reference/class.mdx#createappsign) 替代，同步返回实例，鉴权结果异步通知。已使用新入口的应用可保留原调用。
+
+#### 鉴权接口
+
+`getAuthInfo:` 和 `setLicense:` 不再需要，SDK 依据 AppID、AppSign 和 Bundle ID 自动完成鉴权、缓存和续期。
+
+#### 资源注册接口
+
+`setResources:`、`setModels:` 已移除，默认资源随框架加载，删除调用即可。
+
+#### 视频帧处理
+
+[processImageBuffer:](../client-sdk/api-reference/class.mdx#processimagebuffer) 保留，接收可读写的 `CVPixelBufferRef`，结果写回同一缓冲区。
+
+#### 新增同步处理接口
+
+新增 [processImageBufferSync:](../client-sdk/api-reference/class.mdx#processimagebuffersync)，用于单张图片或要求当前帧同步返回的视频帧。旧版只有 `processImageBuffer:` 这个异步入口。
+
+<CodeGroup>
+```objc 新版本用法
+// !mark
+[self.effects processImageBufferSync:pixelBuffer];
+```
+
+```objc 旧版本用法
+// !mark
+[self.effects processImageBuffer:pixelBuffer];
+```
+</CodeGroup>
+
+#### 滤镜与美妆接口
+
+`setFilter:`、`setMakeup:` 及各单项妆效的素材路径参数改为内置款式枚举，强度与开关接口不变。
+
+<CodeGroup>
+```objc 新版本用法
+// !mark
+[self.effects setFilter:ZegoEffectsFilterTypeNight];
+// !mark
+[self.effects setMakeup:ZegoEffectsMakeupTypeLipstick];
+```
+
+```objc 旧版本用法
+// !mark
+[self.effects setFilter:@"/assets/filter/night"];
+// !mark
+[self.effects setMakeup:@"/assets/makeup/lipstick"];
+```
+</CodeGroup>
+
+## 资源与模型变更
+
+### 默认资源内置
+
+默认模型、效果资源和着色器封装在动态框架中，初始化时由 SDK 自动加载，无需加入 Copy Bundle Resources。
+
+### 移除 setResources 与 setModels
+
+删除相关调用及路径拼接、Bundle 拷贝、权限代码。保留调用不会生效，还可能因路径失效产生 5000008。
+
+### 滤镜与美妆枚举选款
+
+内置滤镜包括奶油、粉白、清新、秋日、冷调、夜色、胶片、日落、温馨和甜美等；美妆包括眼线、眼影、眼睫毛、腮红、口红、美瞳和风格妆。使用 `None` 枚举清除选款。详情请参考[滤镜](../guides/filters.mdx)和[美妆](../guides/makeups.mdx)。
+
+```objc
+[self.effects setFilter:ZegoEffectsFilterTypeNight];
+ZegoEffectsFilterParam *param = [ZegoEffectsFilterParam new];
+param.intensity = 50;
+[self.effects setFilterParam:param];
+```
+
+背景替换仍可使用本地文件绝对路径或像素缓冲区。
+
+## 帧处理与效果变更
+
+### CVPixelBuffer 视频帧
+
+视频在同一后台串行队列调用 `processImageBuffer:`，随后把同一缓冲区用于预览或推流。支持 BGRA、RGBA 和双平面 NV12，NV12 宽高必须为偶数。
+
+### 静态图与同步处理
+
+单张图片使用 `processImageBufferSync:`，需要重新处理时保留实例和原图再提交，首次鉴权期间可能返回原图。
+
+```objc
+[self.effects processImageBufferSync:pixelBuffer];
+```
+
+### 缓冲区生命周期
+
+处理任务投递到另一队列时，必须持有 `CVPixelBufferRef` 直至处理和提交完成，避免提前回收导致花屏或崩溃。
+
+## 功能下线与行为变更
+
+| 项目 | 变更 |
+| --- | --- |
+| 资源注册 | `setResources:`、`setModels:` 移除 |
+| 鉴权 | `getAuthInfo:`、`setLicense:` 不再需要 |
+| 创建回调 | 改为事件代理异步通知 |
+| 清晰度、挂件 | 3.0 暂不提供，删除相关调用 |
+
+## 常见问题
+
+<Accordion title="鉴权失败怎么办？" defaultOpen="false">
+
+检查 AppID、AppSign、Bundle ID 和网络。5100006 为应用身份无效或 Bundle ID 与授权配置不匹配，5100002 为网络异常，5100001 为鉴权参数错误，5100005 为 SDK 鉴权请求 Server 错误，请联系 ZEGO 技术支持处理。详情请参考[在线鉴权](../quick-starts/online-authentication.mdx)。
+
+</Accordion>
+
+<Accordion title="创建成功但没有效果？" defaultOpen="false">
+
+首次鉴权未完成时 SDK 透传原帧。确认已注册代理、`initEnv:` 宽高正确、效果已开启且强度大于 0，并检查错误回调。
+
+</Accordion>
+
+

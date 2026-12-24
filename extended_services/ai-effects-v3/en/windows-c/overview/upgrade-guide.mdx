@@ -1,0 +1,215 @@
+# Upgrade Guide - Version 3.0
+
+---
+
+This guide shows how to upgrade the ZegoEffects SDK from 1.x to 3.0 in a Windows C project.
+
+<Note title="Upgrade scope">
+Version 3.0 includes breaking changes to instance creation with legacy licenses, asset registration, clarity, and some frame processing APIs. After upgrading, relink the SDK and run regression tests on all image processing pipelines.
+</Note>
+
+Follow [Integrate the SDK](../quick-starts/implement-basic-image-processing.mdx#integrate-the-sdk) to replace the previous SDK and update the project configuration.
+
+## Migrate Online Authentication
+
+### API Comparison
+
+| Item | 1.x | 3.0 |
+| --- | --- | --- |
+| Instance creation | `zego_effects_create` with a license | [zego_effects_ext_create_online](../client-sdk/api-reference/class.mdx#zego_effects_ext_create_online) |
+| Authentication information | Request AuthInfo | The SDK obtains the license automatically |
+| License | Request it on the server and pass it to the SDK | The SDK obtains, caches, and renews it automatically |
+| Error notification | Return value from instance creation or license handling | `zego_register_error_callback` |
+
+### Remove The AuthInfo And License Workflow
+
+Remove the code that requests AuthInfo and requests and passes in the license. Use the unified online authentication structure instead:
+
+<CodeGroup>
+```c 3.0 usage
+#include "zego_effects_ext.h"
+
+// !mark(1:7)
+const struct zego_effects_ext_auth_config config = {
+    .struct_size = sizeof(config),
+    .app_id = app_id,
+    .app_sign = app_sign,
+    .cache_dir = cache_dir,
+    .enable_reporting = 0,
+};
+// !mark(1:2)
+zef_handle effects = NULL;
+int code = zego_effects_ext_create_online(&effects, &config);
+```
+
+```c 1.x usage
+// !mark
+const char *auth_info = zego_effects_get_auth_info(app_sign, cache_dir);
+// !mark
+zef_handle effects = zego_effects_create(app_id, app_sign, auth_info, cache_dir);
+```
+</CodeGroup>
+
+`cache_dir` must be a private, writable, persistent absolute path encoded in UTF-8. It caches authentication results and renewal information. Keep this directory in place while the SDK is running. Leave `bundle_id` empty.
+
+Set `enable_reporting` to `1` to report authentication results and usage statistics, or set it to `0` to disable reporting.
+
+### Error Callback
+
+Register the callback as soon as the function returns `0`:
+
+```c
+static void on_effects_error(zef_handle effects, int code, const char *desc) {
+    fprintf(stderr, "Effects SDK error: %d\n", code);
+}
+
+zego_register_error_callback(effects, on_effects_error);
+```
+
+The callback can run on a worker thread or the calling thread. Dispatch lifecycle operations to your application thread. The SDK can deliver an initial authentication error after you register the callback.
+
+### Initial Frame Pass-Through
+
+You can submit frames while authentication is pending. If authentication ultimately fails or times out, the SDK passes the original frames through. The application can continue displaying the original frames. See [Error Codes](../error-codes.mdx) to troubleshoot.
+
+## API Changes
+
+#### Instance Creation
+
+Replace `zego_effects_create` with [zego_effects_ext_create_online](../client-sdk/api-reference/class.mdx#zego_effects_ext_create_online). Pass the AppID, AppSign, and cache directory in the configuration structure.
+
+#### Asset Registration
+
+Version 3.0 removes `zego_effects_set_resources` and `zego_effects_set_models`.
+
+#### In-Memory Video Frames
+
+| 1.4.9 | 3.0 |
+| --- | --- |
+| `zego_effects_process_image_buffer_rgb` | [zego_effects_ext_process_image_buffer_rgb](../client-sdk/api-reference/class.mdx#zego_effects_ext_process_image_buffer_rgb) |
+| `zego_effects_process_image_buffer_yuv` | [zego_effects_ext_process_image_buffer_yuv](../client-sdk/api-reference/class.mdx#zego_effects_ext_process_image_buffer_yuv) |
+
+After a successful call, check both `result.code` and `result.disposition` to determine whether to use the written output. Video output may correspond to the previous frame.
+
+<CodeGroup>
+```c 3.0 usage
+// !mark(1:2)
+// zego_effects_ext_process_image_buffer_rgb(..., &result)
+// zego_effects_ext_process_image_buffer_yuv(..., &result)
+```
+
+```c 1.x usage
+// !mark(1:2)
+// zego_effects_process_image_buffer_rgb(...)
+// zego_effects_process_image_buffer_yuv(...)
+```
+</CodeGroup>
+
+#### Still Images
+
+| Use case | 3.0 API |
+| --- | --- |
+| Single RGB image | [zego_effects_ext_process_photo_rgb](../client-sdk/api-reference/class.mdx#zego_effects_ext_process_photo_rgb) |
+| Single YUV image | [zego_effects_ext_process_photo_yuv](../client-sdk/api-reference/class.mdx#zego_effects_ext_process_photo_yuv) |
+
+If you previously called a continuous-frame API for a single image, switch to the corresponding `photo` API.
+
+<CodeGroup>
+```c 3.0 usage
+// !mark(1:2)
+// zego_effects_ext_process_photo_rgb(...)
+// zego_effects_ext_process_photo_yuv(...)
+```
+
+```c 1.x usage
+// !mark
+// Previously, use a continuous-frame API (image_buffer_*) for a single image
+```
+</CodeGroup>
+
+#### Texture APIs
+
+Version 3.0 removes the legacy texture APIs.
+
+#### Filter And Makeup APIs
+
+Replace asset paths with enum values. The enable and intensity APIs stay the same.
+
+<CodeGroup>
+```c 3.0 usage
+// !mark(1:2)
+// Filters: Use the built-in filter enum
+// Makeup: Use the built-in makeup enum
+```
+
+```c 1.x usage
+// !mark
+// The previous API takes the asset path as a string
+```
+</CodeGroup>
+
+## Asset And Model Changes
+
+### Built-In Default Assets
+
+Default models, effect assets, and shaders are built into `ZegoEffects.dll` and load automatically during initialization. You can omit the asset directory.
+
+### Remove set_resources And set_models
+
+Remove `zego_effects_set_resources`, `zego_effects_set_models`, and code that copies asset paths. These calls have no effect and may cause error 5000008 if the paths are invalid.
+
+### Select Filters And Makeup By Enum
+
+Built-in filters include Creamy, Brighten, Fresh, Autumn, Cool, Night, FilmLike, Sunset, Cozily, and Sweet. Makeup includes eyeliner, eyeshadow, eyelashes, blusher, lipstick, colored contacts, and makeup styles. Use the `None` enum value to clear a selection. See [Filters](../guides/filters.mdx) and [Makeup](../guides/makeups.mdx).
+
+Background replacement still accepts a file or an in-memory image.
+
+## Frame Processing And Effect Changes
+
+### Pixel Formats
+
+Supported formats include BGRA32, RGBA32, I420, YV12, NV12, and NV21. I420 and YV12 use three planes. NV12 and NV21 use two. Input width and height must be positive even numbers.
+
+### Plane Lengths
+
+Pass tightly packed, writable buffers and the number of valid bytes in each plane. Insufficient length causes error 5000006.
+
+### disposition
+
+Use the written output only when `result.code` is `0` and `result.disposition` is `ZEF_EXT_FRAME_OUTPUT_VALID`. `ZEF_EXT_FRAME_PASSTHROUGH` means to use the original frame, and `ZEF_EXT_FRAME_FAILED` means processing failed for that frame.
+
+### Video And Still Images
+
+Use `image_buffer_rgb` or `_yuv` for video and `photo_rgb` or `_yuv` for still images.
+
+## Removed Features And Behavior Changes
+
+| Item | Change |
+| --- | --- |
+| Clarity | The header and DLL retain the API for compatibility. Windows desktop no longer applies the clarity effect or triggers `5000617`. Remove calls to `zego_effects_enable_clarity` from existing code and omit them from new code. |
+| Virtual props | Unavailable in 3.0. Remove prop assets and calls. |
+| Asset registration | Default assets are built in. Registration APIs have been removed. |
+| Authentication | The AuthInfo and license injection workflow has been removed. |
+| Texture APIs | Removed. Use RGB or YUV frames in memory. |
+| Architecture | Supports only Windows 10 or later on x64. |
+| Frame output | Use `disposition` to determine whether to use the written output. |
+
+## FAQ
+
+<Accordion title="What if authentication fails?" defaultOpen="false">
+
+Check the AppID, AppSign, cache directory, network, and firewall. Error 5100001 indicates invalid authentication parameters, 5100002 indicates a network problem, and 5100006 indicates an invalid application identity. See [Online authentication](../quick-starts/online-authentication.mdx).
+
+</Accordion>
+
+<Accordion title="What if a DLL is missing at startup?" defaultOpen="false">
+
+Verify that all DLLs and the VC++ runtime from `SDK/bin/x64` are in the same directory as the EXE and that you are using an x64 build. Keep the 1.4.9 and 3.0 DLLs separate.
+
+</Accordion>
+
+<Accordion title="Why is the output black or unchanged?" defaultOpen="false">
+
+Check the pixel format, dimensions, and plane lengths. While authentication is pending or after it fails, the SDK returns `ZEF_EXT_FRAME_PASSTHROUGH`. Handle the output according to `disposition`.
+
+</Accordion>

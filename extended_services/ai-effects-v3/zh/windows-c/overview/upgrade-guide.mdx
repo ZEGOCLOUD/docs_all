@@ -1,29 +1,215 @@
-# 3.0 版本升级指南
+# 升级指南 - 3.0 版本
 
-本指南适用于从 Windows C SDK 1.4.9 升级到 3.0。
+---
 
-## 替换 SDK 和资源
+本文介绍如何将 Windows C 项目使用的 ZegoEffects SDK 从 1.x 升级到 3.0。
 
-更新 `SDK/include`、`SDK/lib/x64` 与 `SDK/bin/x64`，将运行时 DLL 与应用一起分发。目标为 Windows 10 及以上 x64 系统。默认模型、效果资源和着色器已随 SDK 交付，可移除旧版复制默认文件并调用 `zego_effects_set_resources` 或 `zego_effects_set_models` 的代码。
+<Note title="升级范围">
+3.0 包含不兼容变更。旧版 License 创建、资源注册、清晰度能力和部分帧处理入口已调整，升级后需重新链接并回归全部图像链路。
+</Note>
 
-## 迁移在线鉴权
+请按 [集成 SDK](../quick-starts/implement-basic-image-processing.mdx#集成-sdk) 替换旧版 SDK 并更新项目配置。
 
-将向 `zego_effects_create` 传入 License 的流程改为调用 [zego_effects_ext_create_online](../client-sdk/api-reference/class.mdx#zego_effects_ext_create_online)，传入 AppID、AppSign 和应用私有的可写缓存路径。由 SDK 自动取证、缓存和续期，可移除旧版 AuthInfo 请求和 License 注入流程。
+## 在线鉴权迁移
 
-取得句柄后立即注册 `zego_register_error_callback`，在业务线程处理鉴权失败。首次鉴权期间可提交帧，最终失败或超时后 SDK 透传原帧。
+### 新旧入口对照
 
-## 更新帧处理和效果
+| 项目 | 1.x | 3.0 |
+| --- | --- | --- |
+| 创建 | `zego_effects_create` + License | [zego_effects_ext_create_online](../client-sdk/api-reference/class.mdx#zego_effects_ext_create_online) |
+| 授权信息 | 请求 AuthInfo | SDK 自动取证 |
+| License | 服务器申请后注入 | SDK 自动获取、缓存和续期 |
+| 错误通知 | 创建或 License 返回值 | `zego_register_error_callback` |
 
-| 1.4.9 中的用法 | 3.0 中的用法 |
+### 移除 AuthInfo 与 License 流程
+
+删除 AuthInfo 请求、License 申请和注入代码，改用统一在线配置结构体：
+
+<CodeGroup>
+```c 新版本用法
+#include "zego_effects_ext.h"
+
+// !mark(1:7)
+const struct zego_effects_ext_auth_config config = {
+    .struct_size = sizeof(config),
+    .app_id = app_id,
+    .app_sign = app_sign,
+    .cache_dir = cache_dir,
+    .enable_reporting = 0,
+};
+// !mark(1:2)
+zef_handle effects = NULL;
+int code = zego_effects_ext_create_online(&effects, &config);
+```
+
+```c 旧版本用法
+// !mark
+const char *auth_info = zego_effects_get_auth_info(app_sign, cache_dir);
+// !mark
+zef_handle effects = zego_effects_create(app_id, app_sign, auth_info, cache_dir);
+```
+</CodeGroup>
+
+`cache_dir` 必须是应用私有、可写且可持久化的 UTF-8 绝对路径，用于缓存鉴权结果与续期信息，请勿在运行期间删除。`bundle_id` 留空。
+
+`enable_reporting` 取 `1` 时上报鉴权结果与统计，取 `0` 时关闭。
+
+### 错误回调
+
+函数返回 `0` 后立即注册：
+
+```c
+static void on_effects_error(zef_handle effects, int code, const char *desc) {
+    fprintf(stderr, "Effects SDK error: %d\n", code);
+}
+
+zego_register_error_callback(effects, on_effects_error);
+```
+
+回调可能在工作线程或调用线程执行，生命周期操作先投递到业务线程。首次鉴权错误可在注册后补发。
+
+### 首帧透传
+
+鉴权等待期间可提交帧。最终失败或超时后 SDK 透传原帧，应用保持原画面并按[常见错误码](../error-codes.mdx)排查。
+
+## 接口变更
+
+#### 创建接口
+
+旧版 `zego_effects_create` 改为 [zego_effects_ext_create_online](../client-sdk/api-reference/class.mdx#zego_effects_ext_create_online)，通过配置结构体接收 AppID、AppSign 和缓存目录。
+
+#### 资源注册接口
+
+`zego_effects_set_resources`、`zego_effects_set_models` 已移除。
+
+#### 视频内存帧接口
+
+| 1.4.9 | 3.0 |
 | --- | --- |
-| 调用 `zego_effects_process_image_buffer_rgb` 或 `zego_effects_process_image_buffer_yuv`。 | 改用对应的 `zego_effects_ext_process_image_buffer_rgb` 或 `zego_effects_ext_process_image_buffer_yuv`，结合返回码和 `disposition` 选择写回的画面或原帧。 |
-| 使用连续帧入口处理单张图片。 | 使用 `zego_effects_ext_process_photo_rgb` 或 `zego_effects_ext_process_photo_yuv`，同步处理当前图片。 |
-| 通过素材路径设置滤镜或美妆。 | 使用对应枚举选择内置款式，继续通过参数接口设置强度。详见[滤镜](../guides/filters.mdx)和[美妆](../guides/makeups.mdx)。 |
+| `zego_effects_process_image_buffer_rgb` | [zego_effects_ext_process_image_buffer_rgb](../client-sdk/api-reference/class.mdx#zego_effects_ext_process_image_buffer_rgb) |
+| `zego_effects_process_image_buffer_yuv` | [zego_effects_ext_process_image_buffer_yuv](../client-sdk/api-reference/class.mdx#zego_effects_ext_process_image_buffer_yuv) |
 
-旧代码若使用 C 纹理入口，请将采集输入转换为可写的 RGB 或 YUV 内存帧。背景替换仍可使用文件或内存图像。
+调用成功后结合 `result.code` 和 `result.disposition` 判断是否使用写回输出。视频输出可能对应上一帧。
 
-升级到 3.0 时，请移除旧版清晰度功能的相关调用。
+<CodeGroup>
+```c 新版本用法
+// !mark(1:2)
+// zego_effects_ext_process_image_buffer_rgb(..., &result)
+// zego_effects_ext_process_image_buffer_yuv(..., &result)
+```
 
-## 验证升级
+```c 旧版本用法
+// !mark(1:2)
+// zego_effects_process_image_buffer_rgb(...)
+// zego_effects_process_image_buffer_yuv(...)
+```
+</CodeGroup>
 
-按[快速开始](../quick-starts/implement-basic-image-processing.mdx)验证 DLL 装载、在线鉴权、首帧和资源释放。Demo 可通过 `--auth-config` 或 `FX_AUTH_CONFIG` 指定本机在线授权配置。
+#### 静态图接口
+
+| 场景 | 3.0 入口 |
+| --- | --- |
+| 单张 RGB 图片 | [zego_effects_ext_process_photo_rgb](../client-sdk/api-reference/class.mdx#zego_effects_ext_process_photo_rgb) |
+| 单张 YUV 图片 | [zego_effects_ext_process_photo_yuv](../client-sdk/api-reference/class.mdx#zego_effects_ext_process_photo_yuv) |
+
+旧版使用连续帧入口处理单张图片的代码，应改为对应的 `photo` 入口。
+
+<CodeGroup>
+```c 新版本用法
+// !mark(1:2)
+// zego_effects_ext_process_photo_rgb(...)
+// zego_effects_ext_process_photo_yuv(...)
+```
+
+```c 旧版本用法
+// !mark
+// 旧版用连续帧入口（image_buffer_*）处理单张图片
+```
+</CodeGroup>
+
+#### 纹理入口
+
+旧纹理入口不再提供。
+
+#### 滤镜与美妆接口
+
+素材路径参数改为枚举，开关和强度接口不变。
+
+<CodeGroup>
+```c 新版本用法
+// !mark(1:2)
+// 滤镜：使用内置滤镜枚举
+// 美妆：使用内置美妆枚举
+```
+
+```c 旧版本用法
+// !mark
+// 旧接口传入素材路径字符串
+```
+</CodeGroup>
+
+## 资源与模型变更
+
+### 默认资源内置
+
+默认模型、效果资源和着色器内置于 `ZegoEffects.dll`，初始化时自动加载，无需复制资源目录。
+
+### 移除 set_resources 与 set_models
+
+删除 `zego_effects_set_resources`、`zego_effects_set_models` 及路径拷贝代码。保留调用不会生效，还可能因路径失效产生 5000008。
+
+### 滤镜与美妆枚举选款
+
+内置滤镜包括奶油、粉白、清新、秋日、冷调、夜色、胶片、日落、温馨和甜美等；美妆包括眼线、眼影、眼睫毛、腮红、口红、美瞳和风格妆。使用 `None` 枚举清除选款。详情请参考[滤镜](../guides/filters.mdx)和[美妆](../guides/makeups.mdx)。
+
+背景替换仍可使用文件或内存图像。
+
+## 帧处理与效果变更
+
+### 像素格式
+
+支持 BGRA32、RGBA32、I420、YV12、NV12 和 NV21。I420、YV12 使用三个平面，NV12、NV21 使用两个平面，输入宽高必须为正偶数。
+
+### 平面长度
+
+传入紧密排列的可写缓冲区和各平面有效字节数，长度不足会导致 5000006。
+
+### disposition
+
+仅在 `result.code` 为 `0` 且 `result.disposition` 为 `ZEF_EXT_FRAME_OUTPUT_VALID` 时使用写回结果。`ZEF_EXT_FRAME_PASSTHROUGH` 表示使用原帧，`ZEF_EXT_FRAME_FAILED` 表示本帧失败。
+
+### 视频与静态图
+
+视频使用 `image_buffer_rgb` 或 `_yuv`，静态图使用 `photo_rgb` 或 `_yuv`。
+
+## 功能下线与行为变更
+
+| 项目 | 变更 |
+| --- | --- |
+| 清晰度 | 头文件与 DLL 仍兼容保留，但 Windows 桌面不再提供实际清晰度效果，`5000617` 不再触发；新代码不要调用，删除 `zego_effects_enable_clarity` 相关调用即可 |
+| 挂件 | 3.0 暂不提供，删除挂件资源与调用 |
+| 资源注册 | 默认资源内置，移除注册接口 |
+| 鉴权 | AuthInfo 与 License 注入流程移除 |
+| 纹理入口 | 下线，改用 RGB 或 YUV 内存帧 |
+| 架构 | 仅支持 Windows 10 及以上 x64 |
+| 帧输出 | 通过 `disposition` 判断是否使用写回结果 |
+
+## 常见问题
+
+<Accordion title="鉴权失败怎么办？" defaultOpen="false">
+
+检查 AppID、AppSign、缓存目录、网络和防火墙。5100001 为鉴权参数错误，5100002 为网络异常，5100006 为应用身份无效。详情请参考[在线鉴权](../quick-starts/online-authentication.mdx)。
+
+</Accordion>
+
+<Accordion title="启动时报缺少 DLL 怎么办？" defaultOpen="false">
+
+确认 `SDK/bin/x64` 的全部 DLL 和 VC++ 运行库已复制到 EXE 同级目录，并使用 x64 构建，不要混用 1.4.9 与 3.0 的 DLL。
+
+</Accordion>
+
+<Accordion title="黑屏或返回原帧？" defaultOpen="false">
+
+检查像素格式、宽高和平面长度。鉴权期间或失败后会返回 `ZEF_EXT_FRAME_PASSTHROUGH`，按 `disposition` 处理。
+
+</Accordion>
