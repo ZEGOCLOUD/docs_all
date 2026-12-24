@@ -1,0 +1,40 @@
+# 在线鉴权
+
+---
+
+本文介绍 ZegoEffects React Native SDK 如何使用 AppID 和 AppSign 进行在线鉴权，自动获取、校验和缓存 License，并处理续期。
+
+## 前提条件
+
+在 [ZEGO 控制台](https://console.zego.im) 创建项目，联系 ZEGO 技术支持开通 AI 美颜服务，获取对应的 AppID 和 AppSign。
+
+<Warning title="注意">
+- 请通过受控渠道提供 AppSign，避免写入日志或提交到版本库。
+- iOS 的 Bundle Identifier 与 Android 的 `applicationId` 必须与控制台开通的美颜授权配置一致，否则在线鉴权会返回 `5100006` 或 `5000005`。
+</Warning>
+
+## 创建实例并监听错误
+
+调用 [ZegoEffects.create](../client-sdk/api-reference/class.mdx#create) 传入 `appID` 和 `appSign` 创建实例，并立即调用 [on](../client-sdk/api-reference/class.mdx#on) 订阅 `error` 事件。
+
+- `create` 同步返回 `ZegoEffects` 实例，封装层在后台完成原生实例创建与在线鉴权，后续链式控制调用会自动按序排队等待实例就绪。
+- 若原生实例创建失败（如参数非法），错误会通过 `error` 事件上报（如 `5000007`）；后台在线鉴权失败或运行期异常同样通过 `error` 事件回调。
+- SDK 同一时间仅维护一个有效实例，重复调用 `create` 会释放并替换前一个实例。
+
+```ts
+import { ZegoEffects } from '@zegocloud/zego-effects-reactnative';
+
+const effects = ZegoEffects.create(appID, appSign);
+
+effects.on('error', (errorCode, desc) => {
+  console.warn(`Effects SDK error: code=${errorCode}, desc=${desc}`);
+});
+```
+
+Android 端系统低于 Android 8.0 或设备缺少 OpenGL ES 3.1 时，底层会返回直通实例，并通过 `error` 事件报告 `5900009` 或 `5900008`，此时画面保持原图透传。
+
+## 后续步骤
+
+获取实例并注册错误回调后，请继续参考 [实现图像处理 - 结合实时音视频 Express SDK 使用](./implement-basic-image-processing.mdx) 接入自定义视频前处理。
+
+首次在线鉴权等待期间（最长 40 秒启动处理窗口）可以正常开启预览并提交视频帧；若已有有效本地缓存 License，SDK 可直接复用缓存继续处理。鉴权最终失败或超时时，SDK 通过 `error` 事件通知应用并透传原画面，排查失败原因请参考 [常见错误码](../error-codes.mdx)。

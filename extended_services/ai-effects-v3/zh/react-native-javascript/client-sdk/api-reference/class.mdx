@@ -1,0 +1,1428 @@
+---
+docType: API
+---
+
+# Class
+
+| | |
+| --- | --- |
+| [ZegoEffects](#zegoeffects) | |
+
+事件接口见 [Interface](./interface.mdx)，参数与数据对象见 [Struct](./struct.mdx)，枚举定义见 [Enum](./enum.mdx)。
+
+## ZegoEffects
+
+从 `@zegocloud/zego-effects-reactnative` 导入 `ZegoEffects`（支持具名导出与默认导出）。视频帧由原生层挂载到 ZEGO Express React Native SDK 的自定义视频前处理管线执行，JavaScript / TypeScript 层负责实例生命周期、效果配置和事件订阅。
+
+*Declared in `src/ZegoEffects.ts`*
+
+### 初始化与生命周期方法
+
+<ParamField
+  name="getVersion"
+  prototype="getVersion(): Promise&lt;string&gt;;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  prefixes={["static"]}
+  desc="获取当前加载的原生 ZegoEffects SDK 版本号。">
+
+**返回值**
+
+返回原生 SDK 版本字符串的 Promise。
+
+</ParamField>
+
+<ParamField
+  name="setAdvancedConfig"
+  prototype="setAdvancedConfig(config: Record&lt;string, string&gt;): Promise&lt;void&gt;;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  prefixes={["static"]}
+  desc="在创建实例前设置全局高级配置。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `config` | `Record<string, string>` | 键值对配置对象，键和值均为字符串，例如 `{ device_level: '-1' }`、`{ cropEdge: 'true' }`。 |
+
+**详情**
+
+需在调用 `ZegoEffects.create` 前设置，对之后创建的实例生效。封装层会自动固定 `async_perception = "0"` 与 `video_pipeline = "1"`（Android 端另固定 `portrait_texture_top_first = "1"`）。设备档位配置见 [配置设备性能等级](../../guides/configure-device-performance-levels.mdx)。
+
+</ParamField>
+
+<ParamField
+  name="create"
+  prototype="create(appID: number, appSign: string): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  prefixes={["static"]}
+  desc="创建 ZegoEffects 实例并启动后台在线鉴权。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `appID` | `number` | ZEGO 控制台分配的 AppID（整数，范围 `1`～`4294967295`）。 |
+| `appSign` | `string` | 对应 AppID 的 AppSign。 |
+
+**详情**
+
+同步返回 `ZegoEffects` 实例，原生创建和后台在线鉴权异步执行。取得实例后请立即调用 `on('error', callback)` 注册错误监听。SDK 同一时间仅支持一个实例，重复创建会释放并替换前一个实例。
+
+**返回值**
+
+新创建的 `ZegoEffects` 实例。
+
+</ParamField>
+
+<ParamField
+  name="destroy"
+  prototype="destroy(): Promise&lt;void&gt;;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="销毁 ZegoEffects 实例并释放底层资源。">
+
+**详情**
+
+停止 Express 推流与预览、关闭自定义视频前处理及 `enableImageProcessing(false)` 后调用。方法内部会等待已入队的控制调用结束再销毁原生实例，并自动清理该实例的所有事件监听；重复调用是幂等的。
+
+</ParamField>
+
+<ParamField
+  name="on"
+  prototype="on&lt;EventType extends keyof ZegoEffectsEventListener&gt;(event: EventType, callback: ZegoEffectsEventListener[EventType]): void;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="注册事件处理器。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `event` | `keyof ZegoEffectsEventListener` | 事件名称，支持 `'error'` 和 `'faceDetectionResult'`，详见 [ZegoEffectsEventListener](./interface.mdx#zegoeffectseventlistener)。 |
+| `callback` | `ZegoEffectsEventListener[EventType]` | 事件回调函数。 |
+
+</ParamField>
+
+<ParamField
+  name="off"
+  prototype="off&lt;EventType extends keyof ZegoEffectsEventListener&gt;(event: EventType, callback?: ZegoEffectsEventListener[EventType]): void;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="注销事件处理器。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `event` | `keyof ZegoEffectsEventListener` | 事件名称，支持 `'error'` 和 `'faceDetectionResult'`。 |
+| `callback` | `ZegoEffectsEventListener[EventType]` | （可选）指定要注销的回调函数；省略时移除该事件下的全部监听。 |
+
+</ParamField>
+
+<ParamField
+  name="enableImageProcessing"
+  prototype="enableImageProcessing(enable: boolean): Promise&lt;void&gt;;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="启用或关闭与 ZEGO Express SDK 的自定义视频前处理绑定。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `enable` | `boolean` | `true` 绑定到 Express 自定义视频前处理；`false` 解绑。 |
+
+**详情**
+
+请先调用 Express 的 `enableCustomVideoProcessing`（iOS 为 `CVPixelBuffer`，Android 为 `GLTexture2D`），再调用本接口启用图像处理。封装层会在收到首帧或分辨率变化时自动初始化底层处理环境并重放已配置的效果。
+
+</ParamField>
+
+### 美颜方法
+
+<ParamField
+  name="enableWhiten"
+  prototype="enableWhiten(enable: boolean): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="开启或关闭美白功能。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `enable` | `boolean` | `true` 开启，`false` 关闭。 |
+
+**返回值**
+
+返回当前 `ZegoEffects` 实例，支持链式调用。
+
+</ParamField>
+
+<ParamField
+  name="setWhitenParam"
+  prototype="setWhitenParam(param: ZegoEffectsWhitenParam): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="设置美白参数。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `param` | [ZegoEffectsWhitenParam](./struct.mdx#zegoeffectswhitenparam) | 美白强度参数，`intensity` 范围 [0, 100]，默认 50。 |
+
+**返回值**
+
+返回当前 `ZegoEffects` 实例，支持链式调用。
+
+</ParamField>
+
+<ParamField
+  name="enableSmooth"
+  prototype="enableSmooth(enable: boolean): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="开启或关闭磨皮功能。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `enable` | `boolean` | `true` 开启，`false` 关闭。 |
+
+**返回值**
+
+返回当前 `ZegoEffects` 实例，支持链式调用。
+
+</ParamField>
+
+<ParamField
+  name="setSmoothParam"
+  prototype="setSmoothParam(param: ZegoEffectsSmoothParam): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="设置磨皮参数。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `param` | [ZegoEffectsSmoothParam](./struct.mdx#zegoeffectssmoothparam) | 磨皮强度参数，`intensity` 范围 [0, 100]，默认 50。 |
+
+**返回值**
+
+返回当前 `ZegoEffects` 实例，支持链式调用。
+
+</ParamField>
+
+<ParamField
+  name="enableRosy"
+  prototype="enableRosy(enable: boolean): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="开启或关闭红润功能。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `enable` | `boolean` | `true` 开启，`false` 关闭。 |
+
+**返回值**
+
+返回当前 `ZegoEffects` 实例，支持链式调用。
+
+</ParamField>
+
+<ParamField
+  name="setRosyParam"
+  prototype="setRosyParam(param: ZegoEffectsRosyParam): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="设置红润参数。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `param` | [ZegoEffectsRosyParam](./struct.mdx#zegoeffectsrosyparam) | 红润强度参数，`intensity` 范围 [0, 100]，默认 50。 |
+
+**返回值**
+
+返回当前 `ZegoEffects` 实例，支持链式调用。
+
+</ParamField>
+
+<ParamField
+  name="enableSharpen"
+  prototype="enableSharpen(enable: boolean): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="开启或关闭锐化功能。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `enable` | `boolean` | `true` 开启，`false` 关闭。 |
+
+**返回值**
+
+返回当前 `ZegoEffects` 实例，支持链式调用。
+
+</ParamField>
+
+<ParamField
+  name="setSharpenParam"
+  prototype="setSharpenParam(param: ZegoEffectsSharpenParam): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="设置锐化参数。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `param` | [ZegoEffectsSharpenParam](./struct.mdx#zegoeffectssharpenparam) | 锐化强度参数，`intensity` 范围 [0, 100]，默认 50。 |
+
+**返回值**
+
+返回当前 `ZegoEffects` 实例，支持链式调用。
+
+</ParamField>
+
+<ParamField
+  name="enableWrinklesRemoving"
+  prototype="enableWrinklesRemoving(enable: boolean): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="开启或关闭去除法令纹功能。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `enable` | `boolean` | `true` 开启，`false` 关闭。 |
+
+**返回值**
+
+返回当前 `ZegoEffects` 实例，支持链式调用。
+
+</ParamField>
+
+<ParamField
+  name="setWrinklesRemovingParam"
+  prototype="setWrinklesRemovingParam(param: ZegoEffectsWrinklesRemovingParam): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="设置去除法令纹参数。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `param` | [ZegoEffectsWrinklesRemovingParam](./struct.mdx#zegoeffectswrinklesremovingparam) | 法令纹去除强度参数，`intensity` 范围 [-100, 100]，默认 50。 |
+
+**返回值**
+
+返回当前 `ZegoEffects` 实例，支持链式调用。
+
+</ParamField>
+
+<ParamField
+  name="enableDarkCirclesRemoving"
+  prototype="enableDarkCirclesRemoving(enable: boolean): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="开启或关闭去除黑眼圈功能。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `enable` | `boolean` | `true` 开启，`false` 关闭。 |
+
+**返回值**
+
+返回当前 `ZegoEffects` 实例，支持链式调用。
+
+</ParamField>
+
+<ParamField
+  name="setDarkCirclesRemovingParam"
+  prototype="setDarkCirclesRemovingParam(param: ZegoEffectsDarkCirclesRemovingParam): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="设置去除黑眼圈参数。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `param` | [ZegoEffectsDarkCirclesRemovingParam](./struct.mdx#zegoeffectsdarkcirclesremovingparam) | 黑眼圈去除强度参数，`intensity` 范围 [0, 100]，默认 50。 |
+
+**返回值**
+
+返回当前 `ZegoEffects` 实例，支持链式调用。
+
+</ParamField>
+
+<ParamField
+  name="enableAcneRemoving"
+  prototype="enableAcneRemoving(enable: boolean): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="开启或关闭祛痘祛斑功能。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `enable` | `boolean` | `true` 开启，`false` 关闭。 |
+
+**返回值**
+
+返回当前 `ZegoEffects` 实例，支持链式调用。
+
+</ParamField>
+
+<ParamField
+  name="setAcneRemovingParam"
+  prototype="setAcneRemovingParam(param: ZegoEffectsAcneRemovingParam): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="设置祛痘祛斑参数。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `param` | [ZegoEffectsAcneRemovingParam](./struct.mdx#zegoeffectsacneremovingparam) | 祛痘祛斑强度参数，`intensity` 范围 [0, 100]，默认 90。 |
+
+**返回值**
+
+返回当前 `ZegoEffects` 实例，支持链式调用。
+
+</ParamField>
+
+<ParamField
+  name="enableSkinColor"
+  prototype="enableSkinColor(enable: boolean): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="开启或关闭肤色调整功能。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `enable` | `boolean` | `true` 开启，`false` 关闭。 |
+
+**返回值**
+
+返回当前 `ZegoEffects` 实例，支持链式调用。
+
+</ParamField>
+
+<ParamField
+  name="setSkinColorParam"
+  prototype="setSkinColorParam(param: ZegoEffectsSkinColorParam): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="设置肤色预设与强度参数。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `param` | [ZegoEffectsSkinColorParam](./struct.mdx#zegoeffectsskincolorparam) | 包含肤色枚举 `type`（[ZegoEffectsSkinColorType](./enum.mdx#zegoeffectsskincolortype)）和强度 `intensity`（[0, 100]）。 |
+
+**返回值**
+
+返回当前 `ZegoEffects` 实例，支持链式调用。
+
+</ParamField>
+
+<ParamField
+  name="enableClarity"
+  prototype="enableClarity(enable: boolean): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="兼容保留接口。3.x 版本暂不提供清晰度功能。">
+
+**详情**
+
+保留签名以兼容 2.x 代码。调用后底层会拒绝请求，并通过 `error` 事件报告错误码 `-10001`（`UNSUPPORTED_FEATURE`）。
+
+</ParamField>
+
+<ParamField
+  name="setClarityParam"
+  prototype="setClarityParam(param: ZegoEffectsClarityParam): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="兼容保留接口。3.x 版本暂不提供清晰度功能。">
+
+**详情**
+
+保留签名以兼容 2.x 代码。调用后底层会拒绝请求，并通过 `error` 事件报告错误码 `-10001`（`UNSUPPORTED_FEATURE`）。
+
+</ParamField>
+
+### 美型方法
+
+<ParamField
+  name="enableBigEyes"
+  prototype="enableBigEyes(enable: boolean): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="开启或关闭大眼功能。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `enable` | `boolean` | `true` 开启，`false` 关闭。 |
+
+**返回值**
+
+返回当前 `ZegoEffects` 实例，支持链式调用。
+
+</ParamField>
+
+<ParamField
+  name="setBigEyesParam"
+  prototype="setBigEyesParam(param: ZegoEffectsBigEyesParam): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="设置大眼参数。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `param` | [ZegoEffectsBigEyesParam](./struct.mdx#zegoeffectsbigeyesparam) | 大眼强度参数，`intensity` 范围 [0, 100]，默认 50。 |
+
+**返回值**
+
+返回当前 `ZegoEffects` 实例，支持链式调用。
+
+</ParamField>
+
+<ParamField
+  name="enableFaceLifting"
+  prototype="enableFaceLifting(enable: boolean): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="开启或关闭瘦脸功能。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `enable` | `boolean` | `true` 开启，`false` 关闭。 |
+
+**返回值**
+
+返回当前 `ZegoEffects` 实例，支持链式调用。
+
+</ParamField>
+
+<ParamField
+  name="setFaceLiftingParam"
+  prototype="setFaceLiftingParam(param: ZegoEffectsFaceLiftingParam): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="设置瘦脸参数。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `param` | [ZegoEffectsFaceLiftingParam](./struct.mdx#zegoeffectsfaceliftingparam) | 瘦脸强度参数，`intensity` 范围 [0, 100]，默认 50。 |
+
+**返回值**
+
+返回当前 `ZegoEffects` 实例，支持链式调用。
+
+</ParamField>
+
+<ParamField
+  name="enableNarrowFace"
+  prototype="enableNarrowFace(enable: boolean): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="开启或关闭窄脸功能。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `enable` | `boolean` | `true` 开启，`false` 关闭。 |
+
+**返回值**
+
+返回当前 `ZegoEffects` 实例，支持链式调用。
+
+</ParamField>
+
+<ParamField
+  name="setNarrowFaceParam"
+  prototype="setNarrowFaceParam(param: ZegoEffectsNarrowFaceParam): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="设置窄脸参数。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `param` | [ZegoEffectsNarrowFaceParam](./struct.mdx#zegoeffectsnarrowfaceparam) | 窄脸强度参数，`intensity` 范围 [-100, 100]，默认 50，0 为中性值。 |
+
+**返回值**
+
+返回当前 `ZegoEffects` 实例，支持链式调用。
+
+</ParamField>
+
+<ParamField
+  name="enableSmallMouth"
+  prototype="enableSmallMouth(enable: boolean): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="开启或关闭小嘴功能。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `enable` | `boolean` | `true` 开启，`false` 关闭。 |
+
+**返回值**
+
+返回当前 `ZegoEffects` 实例，支持链式调用。
+
+</ParamField>
+
+<ParamField
+  name="setSmallMouthParam"
+  prototype="setSmallMouthParam(param: ZegoEffectsSmallMouthParam): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="设置小嘴参数。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `param` | [ZegoEffectsSmallMouthParam](./struct.mdx#zegoeffectssmallmouthparam) | 小嘴强度参数，`intensity` 范围 [-100, 100]，默认 50。 |
+
+**返回值**
+
+返回当前 `ZegoEffects` 实例，支持链式调用。
+
+</ParamField>
+
+<ParamField
+  name="enableEyesBrightening"
+  prototype="enableEyesBrightening(enable: boolean): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="开启或关闭亮眼功能。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `enable` | `boolean` | `true` 开启，`false` 关闭。 |
+
+**返回值**
+
+返回当前 `ZegoEffects` 实例，支持链式调用。
+
+</ParamField>
+
+<ParamField
+  name="setEyesBrighteningParam"
+  prototype="setEyesBrighteningParam(param: ZegoEffectsEyesBrighteningParam): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="设置亮眼参数。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `param` | [ZegoEffectsEyesBrighteningParam](./struct.mdx#zegoeffectseyesbrighteningparam) | 亮眼强度参数，`intensity` 范围 [0, 100]，默认 50。 |
+
+**返回值**
+
+返回当前 `ZegoEffects` 实例，支持链式调用。
+
+</ParamField>
+
+<ParamField
+  name="enableNoseNarrowing"
+  prototype="enableNoseNarrowing(enable: boolean): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="开启或关闭瘦鼻功能。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `enable` | `boolean` | `true` 开启，`false` 关闭。 |
+
+**返回值**
+
+返回当前 `ZegoEffects` 实例，支持链式调用。
+
+</ParamField>
+
+<ParamField
+  name="setNoseNarrowingParam"
+  prototype="setNoseNarrowingParam(param: ZegoEffectsNoseNarrowingParam): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="设置瘦鼻参数。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `param` | [ZegoEffectsNoseNarrowingParam](./struct.mdx#zegoeffectsnosenarrowingparam) | 瘦鼻强度参数，`intensity` 范围 [0, 100]，默认 50。 |
+
+**返回值**
+
+返回当前 `ZegoEffects` 实例，支持链式调用。
+
+</ParamField>
+
+<ParamField
+  name="enableTeethWhitening"
+  prototype="enableTeethWhitening(enable: boolean): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="开启或关闭牙齿美白功能。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `enable` | `boolean` | `true` 开启，`false` 关闭。 |
+
+**返回值**
+
+返回当前 `ZegoEffects` 实例，支持链式调用。
+
+</ParamField>
+
+<ParamField
+  name="setTeethWhiteningParam"
+  prototype="setTeethWhiteningParam(param: ZegoEffectsTeethWhiteningParam): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="设置牙齿美白参数。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `param` | [ZegoEffectsTeethWhiteningParam](./struct.mdx#zegoeffectsteethwhiteningparam) | 牙齿美白强度参数，`intensity` 范围 [0, 100]，默认 50。 |
+
+**返回值**
+
+返回当前 `ZegoEffects` 实例，支持链式调用。
+
+</ParamField>
+
+<ParamField
+  name="enableLongChin"
+  prototype="enableLongChin(enable: boolean): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="开启或关闭长下巴功能。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `enable` | `boolean` | `true` 开启，`false` 关闭。 |
+
+**返回值**
+
+返回当前 `ZegoEffects` 实例，支持链式调用。
+
+</ParamField>
+
+<ParamField
+  name="setLongChinParam"
+  prototype="setLongChinParam(param: ZegoEffectsLongChinParam): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="设置长下巴参数。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `param` | [ZegoEffectsLongChinParam](./struct.mdx#zegoeffectslongchinparam) | 长下巴强度参数，`intensity` 范围 [-100, 100]，默认 50。 |
+
+**返回值**
+
+返回当前 `ZegoEffects` 实例，支持链式调用。
+
+</ParamField>
+
+<ParamField
+  name="enableForeheadShortening"
+  prototype="enableForeheadShortening(enable: boolean): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="开启或关闭缩小额头高度功能。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `enable` | `boolean` | `true` 开启，`false` 关闭。 |
+
+**返回值**
+
+返回当前 `ZegoEffects` 实例，支持链式调用。
+
+</ParamField>
+
+<ParamField
+  name="setForeheadShorteningParam"
+  prototype="setForeheadShorteningParam(param: ZegoEffectsForeheadShorteningParam): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="设置缩小额头高度参数。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `param` | [ZegoEffectsForeheadShorteningParam](./struct.mdx#zegoeffectsforeheadshorteningparam) | 缩小额头高度强度参数，`intensity` 范围 [-100, 100]，默认 50。 |
+
+**返回值**
+
+返回当前 `ZegoEffects` 实例，支持链式调用。
+
+</ParamField>
+
+<ParamField
+  name="enableMandibleSlimming"
+  prototype="enableMandibleSlimming(enable: boolean): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="开启或关闭瘦下颌骨功能。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `enable` | `boolean` | `true` 开启，`false` 关闭。 |
+
+**返回值**
+
+返回当前 `ZegoEffects` 实例，支持链式调用。
+
+</ParamField>
+
+<ParamField
+  name="setMandibleSlimmingParam"
+  prototype="setMandibleSlimmingParam(param: ZegoEffectsMandibleSlimmingParam): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="设置瘦下颌骨参数。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `param` | [ZegoEffectsMandibleSlimmingParam](./struct.mdx#zegoeffectsmandibleslimmingparam) | 瘦下颌骨强度参数，`intensity` 范围 [0, 100]，默认 50。 |
+
+**返回值**
+
+返回当前 `ZegoEffects` 实例，支持链式调用。
+
+</ParamField>
+
+<ParamField
+  name="enableCheekboneSlimming"
+  prototype="enableCheekboneSlimming(enable: boolean): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="开启或关闭瘦颧骨功能。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `enable` | `boolean` | `true` 开启，`false` 关闭。 |
+
+**返回值**
+
+返回当前 `ZegoEffects` 实例，支持链式调用。
+
+</ParamField>
+
+<ParamField
+  name="setCheekboneSlimmingParam"
+  prototype="setCheekboneSlimmingParam(param: ZegoEffectsCheekboneSlimmingParam): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="设置瘦颧骨参数。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `param` | [ZegoEffectsCheekboneSlimmingParam](./struct.mdx#zegoeffectscheekboneslimmingparam) | 瘦颧骨强度参数，`intensity` 范围 [0, 100]，默认 50。 |
+
+**返回值**
+
+返回当前 `ZegoEffects` 实例，支持链式调用。
+
+</ParamField>
+
+<ParamField
+  name="enableFaceShortening"
+  prototype="enableFaceShortening(enable: boolean): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="开启或关闭小脸功能。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `enable` | `boolean` | `true` 开启，`false` 关闭。 |
+
+**返回值**
+
+返回当前 `ZegoEffects` 实例，支持链式调用。
+
+</ParamField>
+
+<ParamField
+  name="setFaceShorteningParam"
+  prototype="setFaceShorteningParam(param: ZegoEffectsFaceShorteningParam): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="设置小脸参数。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `param` | [ZegoEffectsFaceShorteningParam](./struct.mdx#zegoeffectsfaceshorteningparam) | 小脸强度参数，`intensity` 范围 [0, 100]，默认 50。 |
+
+**返回值**
+
+返回当前 `ZegoEffects` 实例，支持链式调用。
+
+</ParamField>
+
+<ParamField
+  name="enableNoseLengthening"
+  prototype="enableNoseLengthening(enable: boolean): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="开启或关闭长鼻功能。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `enable` | `boolean` | `true` 开启，`false` 关闭。 |
+
+**返回值**
+
+返回当前 `ZegoEffects` 实例，支持链式调用。
+
+</ParamField>
+
+<ParamField
+  name="setNoseLengtheningParam"
+  prototype="setNoseLengtheningParam(param: ZegoEffectsNoseLengtheningParam): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="设置长鼻参数。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `param` | [ZegoEffectsNoseLengtheningParam](./struct.mdx#zegoeffectsnoselengtheningparam) | 长鼻强度参数，`intensity` 范围 [-100, 100]，默认 50。 |
+
+**返回值**
+
+返回当前 `ZegoEffects` 实例，支持链式调用。
+
+</ParamField>
+
+### 滤镜与美妆方法
+
+<ParamField
+  name="enableFilter"
+  prototype="enableFilter(enable: boolean): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="关闭滤镜选款。">
+
+**详情**
+
+传入 `false` 时清除当前滤镜选款（等价于 `setFilterParam({ type: ZegoEffectsFilterType.None, intensity: 0 })`）；开启并选择滤镜款式请调用 `setFilterParam`。
+
+</ParamField>
+
+<ParamField
+  name="setFilterParam"
+  prototype="setFilterParam(param: ZegoEffectsFilterParam): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="设置内置滤镜款式与强度。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `param` | [ZegoEffectsFilterParam](./struct.mdx#zegoeffectsfilterparam) | `type` 为 [ZegoEffectsFilterType](./enum.mdx#zegoeffectsfiltertype)（省略时仅更新强度），`intensity` 范围 [0, 100]。 |
+
+</ParamField>
+
+<ParamField
+  name="enableBlusher"
+  prototype="enableBlusher(enable: boolean): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="关闭腮红选款。">
+
+**详情**
+
+传入 `false` 时清除当前腮红选款；选择款式并设置强度请调用 `setBlusherParam`。
+
+</ParamField>
+
+<ParamField
+  name="setBlusherParam"
+  prototype="setBlusherParam(param: ZegoEffectsBlusherParam): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="设置内置腮红款式与强度。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `param` | [ZegoEffectsBlusherParam](./struct.mdx#zegoeffectsblusherparam) | `type` 为 [ZegoEffectsBlusherType](./enum.mdx#zegoeffectsblushertype)（省略时仅更新强度），`intensity` 范围 [0, 100]。 |
+
+</ParamField>
+
+<ParamField
+  name="enableEyeliner"
+  prototype="enableEyeliner(enable: boolean): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="关闭眼线选款。">
+
+**详情**
+
+传入 `false` 时清除当前眼线选款；选择款式并设置强度请调用 `setEyelinerParam`。
+
+</ParamField>
+
+<ParamField
+  name="setEyelinerParam"
+  prototype="setEyelinerParam(param: ZegoEffectsEyelinerParam): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="设置内置眼线款式与强度。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `param` | [ZegoEffectsEyelinerParam](./struct.mdx#zegoeffectseyelinerparam) | `type` 为 [ZegoEffectsEyelinerType](./enum.mdx#zegoeffectseyelinertype)（省略时仅更新强度），`intensity` 范围 [0, 100]。 |
+
+</ParamField>
+
+<ParamField
+  name="enableEyelashes"
+  prototype="enableEyelashes(enable: boolean): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="关闭眼睫毛选款。">
+
+**详情**
+
+传入 `false` 时清除当前眼睫毛选款；选择款式并设置强度请调用 `setEyelashesParam`。
+
+</ParamField>
+
+<ParamField
+  name="setEyelashesParam"
+  prototype="setEyelashesParam(param: ZegoEffectsEyelashesParam): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="设置内置眼睫毛款式与强度。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `param` | [ZegoEffectsEyelashesParam](./struct.mdx#zegoeffectseyelashesparam) | `type` 为 [ZegoEffectsEyelashesType](./enum.mdx#zegoeffectseyelashestype)（省略时仅更新强度），`intensity` 范围 [0, 100]。 |
+
+</ParamField>
+
+<ParamField
+  name="enableEyeshadow"
+  prototype="enableEyeshadow(enable: boolean): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="关闭眼影选款。">
+
+**详情**
+
+传入 `false` 时清除当前眼影选款；选择款式并设置强度请调用 `setEyeshadowParam`。
+
+</ParamField>
+
+<ParamField
+  name="setEyeshadowParam"
+  prototype="setEyeshadowParam(param: ZegoEffectsEyeshadowParam): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="设置内置眼影款式与强度。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `param` | [ZegoEffectsEyeshadowParam](./struct.mdx#zegoeffectseyeshadowparam) | `type` 为 [ZegoEffectsEyeshadowType](./enum.mdx#zegoeffectseyeshadowtype)（省略时仅更新强度），`intensity` 范围 [0, 100]。 |
+
+</ParamField>
+
+<ParamField
+  name="enableLipstick"
+  prototype="enableLipstick(enable: boolean): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="关闭口红选款。">
+
+**详情**
+
+传入 `false` 时清除当前口红选款；选择款式并设置强度请调用 `setLipstickParam`。
+
+</ParamField>
+
+<ParamField
+  name="setLipstickParam"
+  prototype="setLipstickParam(param: ZegoEffectsLipstickParam): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="设置内置口红款式与强度。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `param` | [ZegoEffectsLipstickParam](./struct.mdx#zegoeffectslipstickparam) | `type` 为 [ZegoEffectsLipstickType](./enum.mdx#zegoeffectslipsticktype)（省略时仅更新强度），`intensity` 范围 [0, 100]。 |
+
+</ParamField>
+
+<ParamField
+  name="enableColoredcontacts"
+  prototype="enableColoredcontacts(enable: boolean): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="关闭美瞳选款。">
+
+**详情**
+
+传入 `false` 时清除当前美瞳选款；选择款式并设置强度请调用 `setColoredcontactsParam`。
+
+</ParamField>
+
+<ParamField
+  name="setColoredcontactsParam"
+  prototype="setColoredcontactsParam(param: ZegoEffectsColoredcontactsParam): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="设置内置美瞳款式与强度。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `param` | [ZegoEffectsColoredcontactsParam](./struct.mdx#zegoeffectscoloredcontactsparam) | `type` 为 [ZegoEffectsColoredcontactsType](./enum.mdx#zegoeffectscoloredcontactstype)（省略时仅更新强度），`intensity` 范围 [0, 100]。 |
+
+</ParamField>
+
+<ParamField
+  name="enableMakeup"
+  prototype="enableMakeup(enable: boolean): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="关闭风格妆选款。">
+
+**详情**
+
+传入 `false` 时清除当前风格妆选款；选择款式并设置强度请调用 `setMakeupParam`。风格妆与单项美妆互斥。
+
+</ParamField>
+
+<ParamField
+  name="setMakeupParam"
+  prototype="setMakeupParam(param: ZegoEffectsMakeupParam): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="设置内置风格妆款式与强度。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `param` | [ZegoEffectsMakeupParam](./struct.mdx#zegoeffectsmakeupparam) | `type` 为 [ZegoEffectsMakeupType](./enum.mdx#zegoeffectsmakeuptype)（省略时仅更新强度），`intensity` 范围 [0, 100]。 |
+
+</ParamField>
+
+### 背景分割方法
+
+<ParamField
+  name="enablePortraitSegmentation"
+  prototype="enablePortraitSegmentation(enable: boolean): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="开启或关闭 AI 人像分割。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `enable` | `boolean` | `true` 开启，`false` 关闭。 |
+
+**详情**
+
+开启人像分割后，可进一步调用 `enablePortraitSegmentationBackground` 启用自定义背景替换，或调用 `enablePortraitSegmentationBackgroundBlur` 启用背景虚化。
+
+</ParamField>
+
+<ParamField
+  name="enablePortraitSegmentationBackground"
+  prototype="enablePortraitSegmentationBackground(enable: boolean): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="开启或关闭人像分割自定义背景替换。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `enable` | `boolean` | `true` 开启，`false` 关闭。 |
+
+**详情**
+
+需先调用 `enablePortraitSegmentation(true)` 并通过 `setPortraitSegmentationBackgroundPath` 设置背景路径。与人像分割背景虚化互斥，以最后开启者为准。
+
+</ParamField>
+
+<ParamField
+  name="enablePortraitSegmentationBackgroundBlur"
+  prototype="enablePortraitSegmentationBackgroundBlur(enable: boolean): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="开启或关闭人像分割背景虚化。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `enable` | `boolean` | `true` 开启，`false` 关闭。 |
+
+**详情**
+
+与自定义背景替换互斥，开启后会覆盖自定义背景替换；可通过 `setPortraitSegmentationBackgroundBlurParam` 调整虚化强度。
+
+</ParamField>
+
+<ParamField
+  name="setPortraitSegmentationBackgroundPath"
+  prototype="setPortraitSegmentationBackgroundPath(imagePath: string, mode: ZegoEffectsScaleMode = ZegoEffectsScaleMode.AspectFill): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="设置人像分割自定义背景图片路径。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `imagePath` | `string` | 应用可读取的本地背景图片绝对路径。 |
+| `mode` | [ZegoEffectsScaleMode](./enum.mdx#zegoeffectsscalemode) | 背景缩放模式，默认为 `ZegoEffectsScaleMode.AspectFill`。 |
+
+</ParamField>
+
+<ParamField
+  name="setPortraitSegmentationBackgroundBlurParam"
+  prototype="setPortraitSegmentationBackgroundBlurParam(param: ZegoEffectsBlurParam): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="设置人像分割背景虚化参数。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `param` | [ZegoEffectsBlurParam](./struct.mdx#zegoeffectsblurparam) | 虚化强度参数，`intensity` 范围 [0, 100]。 |
+
+</ParamField>
+
+<ParamField
+  name="setPortraitSegmentationForegroundPosition"
+  prototype="setPortraitSegmentationForegroundPosition(rect: ZegoEffectsRect): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="设置人像分割前景位置。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `rect` | [ZegoEffectsRect](./struct.mdx#zegoeffectsrect) | 前景区域矩形坐标与尺寸。 |
+
+</ParamField>
+
+<ParamField
+  name="enableChromaKey"
+  prototype="enableChromaKey(enable: boolean): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="开启或关闭绿幕分割。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `enable` | `boolean` | `true` 开启，`false` 关闭。 |
+
+</ParamField>
+
+<ParamField
+  name="setChromaKeyParam"
+  prototype="setChromaKeyParam(param: ZegoEffectsChromaKeyParam): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="设置绿幕分割参数。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `param` | [ZegoEffectsChromaKeyParam](./struct.mdx#zegoeffectschromakeyparam) | 绿幕分割参数（颜色容差、边缘平滑度、不透明度、关键色及边缘采样半径）。 |
+
+</ParamField>
+
+<ParamField
+  name="enableChromaKeyBackground"
+  prototype="enableChromaKeyBackground(enable: boolean): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="开启或关闭绿幕分割自定义背景替换。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `enable` | `boolean` | `true` 开启，`false` 关闭。 |
+
+</ParamField>
+
+<ParamField
+  name="enableChromaKeyBackgroundBlur"
+  prototype="enableChromaKeyBackgroundBlur(enable: boolean): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="开启或关闭绿幕分割背景虚化。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `enable` | `boolean` | `true` 开启，`false` 关闭。 |
+
+</ParamField>
+
+<ParamField
+  name="setChromaKeyBackgroundPath"
+  prototype="setChromaKeyBackgroundPath(imagePath: string, mode: ZegoEffectsScaleMode): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="设置绿幕分割自定义背景图片路径。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `imagePath` | `string` | 应用可读取的本地背景图片绝对路径。 |
+| `mode` | [ZegoEffectsScaleMode](./enum.mdx#zegoeffectsscalemode) | 背景缩放模式。 |
+
+</ParamField>
+
+<ParamField
+  name="setChromaKeyBackgroundBlurParam"
+  prototype="setChromaKeyBackgroundBlurParam(param: ZegoEffectsBlurParam): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="设置绿幕分割背景虚化参数。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `param` | [ZegoEffectsBlurParam](./struct.mdx#zegoeffectsblurparam) | 虚化强度参数，`intensity` 范围 [0, 100]。 |
+
+</ParamField>
+
+<ParamField
+  name="setChromaKeyForegroundPosition"
+  prototype="setChromaKeyForegroundPosition(rect: ZegoEffectsRect): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="设置绿幕分割前景位置。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `rect` | [ZegoEffectsRect](./struct.mdx#zegoeffectsrect) | 前景区域矩形坐标与尺寸。 |
+
+</ParamField>
+
+### 人脸检测方法
+
+<ParamField
+  name="enableFaceDetection"
+  prototype="enableFaceDetection(enable: boolean): ZegoEffects;"
+  parent_name="ZegoEffects"
+  parent_type="class"
+  desc="开启或关闭人脸检测。">
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `enable` | `boolean` | `true` 开启，`false` 关闭。 |
+
+**详情**
+
+开启后，每帧处理完成会通过 `on('faceDetectionResult', callback)` 回调当前帧检测到的人脸框与置信度数组；无人脸时返回空数组。
+
+</ParamField>

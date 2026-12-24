@@ -1,0 +1,149 @@
+# 升级指南 - 3.1 版本
+
+---
+
+本文介绍如何将 Flutter 项目从 ZegoEffects SDK 2.x 升级到 3.1。
+
+<Note title="升级范围">
+3.1 包含不兼容变更，旧版资源注册、绝对路径选款、马赛克和挂件接口已移除，部分接口返回值与参数类型已调整。升级时需同步替换插件包并在 Android 工程中添加插件内置的本地 Maven 仓库；Express SDK 仍由宿主项目自行维护版本。
+</Note>
+
+请先参考 [集成 SDK](../quick-starts/implement-basic-image-processing.mdx#集成-sdk) 替换插件包并更新 Android 与 iOS 工程配置。
+
+## 在线鉴权迁移
+
+### 新旧入口对照
+
+| 项目 | 2.x | 3.1 |
+| --- | --- | --- |
+| 创建实例 | `Future<int> create(appID, appSign)` | [create](../client-sdk/api-reference/class.mdx#create) 返回 `Future<ZegoEffectsPlugin>` |
+| 授权信息 | `getAuthInfo` | SDK 自动取证（已移除） |
+| 资源加载 | 需在 `create` 前调用 `setResources` / `setResourcesPath` | 默认模型与资源内置（已移除） |
+| 错误通知 | 返回状态码或 `onEffectsError` | 经 [registerEventCallback](../client-sdk/api-reference/class.mdx#registereventcallback) 的 `onEffectsError` 回调 |
+
+### 移除 setResources 与调整 create 调用
+
+删除 `setResources`、`setResourcesPath` 和 `getAuthInfo` 调用。在创建实例前注册事件回调，并调用 `create(appID, appSign)`：
+
+<CodeGroup>
+```dart 新版本用法
+import 'package:zego_effects_plugin/zego_effects_plugin.dart';
+
+// !mark(1:5)
+await ZegoEffectsPlugin.registerEventCallback(
+  onEffectsError: (errorCode, desc) {
+    debugPrint('Effects error $errorCode: $desc');
+  },
+);
+// !mark
+await ZegoEffectsPlugin.instance.create(appID, appSign);
+```
+
+```dart 旧版本用法
+// !mark
+await ZegoEffectsPlugin.instance.setResources();
+// !mark
+final int code = await ZegoEffectsPlugin.instance.create(appID, appSign);
+```
+</CodeGroup>
+
+## 接口变更
+
+#### 新增接口
+
+- 新增 [enableNarrowFace](../client-sdk/api-reference/class.mdx#enablenarrowface) 与 [setNarrowFaceParam](../client-sdk/api-reference/class.mdx#setnarrowfaceparam)，用于调节窄脸效果（范围 `[-100, 100]`）。
+- 新增 [setDeviceLevel](../client-sdk/api-reference/class.mdx#setdevicelevel)，在创建实例前配置视频处理性能档位（`-1`、`1`、`2`、`3`）。
+- [registerEventCallback](../client-sdk/api-reference/class.mdx#registereventcallback) 新增 `onEffectsFaceDetectionResults` 回调，每帧一次性返回所有人脸列表，无人脸时返回空列表（同时保留旧版单人脸回调 `onEffectsFaceDetected`）。
+
+#### 移除接口
+
+- 资源与鉴权：`setResources`、`setResourcesPath`、`getResourcesFolder`、`getAuthInfo`。
+- 绝对路径选款：`setFilterPath`、`setEyelinerPath`、`setEyeshadowPath`、`setEyelashesPath`、`setBlusherPath`、`setLipstickPath`、`setColoredcontactsPath`、`setMakeupPath`。
+- 挂件：`setPendant`、`setPendantPath`。
+- 背景马赛克：`enableChromaKeyBackgroundMosaic`、`setChromaKeyBackgroundMosaicParam`、`enablePortraitSegmentationBackgroundMosaic`、`setPortraitSegmentationBackgroundMosaicParam`。请改用背景分割虚化接口：
+
+<CodeGroup>
+```dart 新版本用法
+// !mark(1:4)
+await ZegoEffectsPlugin.instance.enablePortraitSegmentationBackgroundBlur(true);
+await ZegoEffectsPlugin.instance.setPortraitSegmentationBackgroundBlurParam(
+  ZegoEffectsBlurParam()..intensity = 50,
+);
+```
+
+```dart 旧版本用法
+// !mark
+await ZegoEffectsPlugin.instance.enablePortraitSegmentationBackgroundMosaic(true);
+```
+</CodeGroup>
+
+#### 滤镜与美妆接口签名变更
+
+`setFilter`、`setMakeup` 及全部 6 项单项美妆（`setEyeliner`、`setEyeshadow`、`setEyelashes`、`setBlusher`、`setLipstick`、`setColoredcontacts`）的参数均由 `String` 素材路径改为强类型 Dart 枚举，清除选款时传入对应枚举的 `.none`：
+
+<CodeGroup>
+```dart 新版本用法
+import 'package:zego_effects_plugin/zego_effects_defines.dart';
+
+// !mark
+await ZegoEffectsPlugin.instance.setFilter(ZegoEffectsFilterType.night);
+await ZegoEffectsPlugin.instance.setFilterParam(
+  ZegoEffectsFilterParam()..intensity = 50,
+);
+
+// !mark
+await ZegoEffectsPlugin.instance.setLipstick(ZegoEffectsLipstickType.cameoPink);
+await ZegoEffectsPlugin.instance.setLipstickParam(
+  ZegoEffectsLipstickParam()..intensity = 50,
+);
+
+// 清除选款
+await ZegoEffectsPlugin.instance.setFilter(ZegoEffectsFilterType.none);
+await ZegoEffectsPlugin.instance.setLipstick(ZegoEffectsLipstickType.none);
+```
+
+```dart 旧版本用法
+// !mark
+await ZegoEffectsPlugin.instance.setFilter('ColorfulStyleResources/Night.bundle');
+// !mark
+await ZegoEffectsPlugin.instance.setLipstick('MakeupResources/lipstickdir_bean_paste_pink');
+```
+</CodeGroup>
+
+## 资源与模型变更
+
+### 无外部资源包
+
+默认 AI 模型、美颜/美型、10 款内置滤镜、5 款内置肤色和 7 类内置美妆均已直接内嵌于插件内置的 Android AAR（`android/maven`）与 iOS `ZegoEffects.xcframework` 原生二进制中，插件**不再附带独立资源包**。请删除项目中 2.x 时期手动拷贝到 Android `assets` 或 iOS `Runner/Resources` 的 `Models` 与 `Resources` 目录，并移除 `setResources` / `setResourcesPath` / `getResourcesFolder` 调用。
+
+自定义背景替换（人像分割与绿幕分割）直接传入应用可读取的本地图片绝对路径。
+
+## 帧处理与依赖变更
+
+- **Express SDK 版本解耦**：插件 `pubspec.yaml` 与 iOS `podspec` 不再锁死 `zego_express_engine` 版本，由宿主应用自行引入和维护 Express SDK（iOS 通过运行时反射对接 `ZegoCustomVideoProcessManager`，Android 依赖宿主引入的 `:zego_express_engine` 模块）。
+- **Android 渲染后端**：在 Android 端调用 `ZegoExpressEngine.createEngineWithProfile` 前，需设置 `video_render_backend: 'opengl3'`。
+- **自动环境初始化**：处理环境分辨率由 Express 视频帧回调自动获取并初始化；保留的 `initEnv` / `uninitEnv` 调用会触发管线重置，旧代码无需删除也可兼容。
+
+## 功能下线与行为变更
+
+| 项目 | 变更 |
+| --- | --- |
+| 清晰度（`enableClarity` / `setClarityParam`） | 保留 Dart 公开签名；3.x 暂不提供该能力，调用会抛出 `PlatformException(code: 'UNSUPPORTED_FEATURE')`。 |
+| 挂件、背景马赛克 | 3.x 已下线，请移除相关调用，背景遮挡改用背景虚化。 |
+| `setResources` / `setResourcesPath` / `getResourcesFolder` / `getAuthInfo` | 已移除。 |
+| `create` 返回值 | 由 `Future<int>` 改为 `Future<ZegoEffectsPlugin>`，原生创建失败时抛出 `PlatformException(code: '5000007')`。 |
+| 扩展错误码区间 | 原生扩展错误码统一调整为 `5900001`～`5900009`，请更新业务侧错误分流逻辑。 |
+
+## 常见问题
+
+<Accordion title="升级后调用 enableClarity 抛出 PlatformException(UNSUPPORTED_FEATURE) 怎么办？" defaultOpen="false">
+3.x 暂不提供清晰度功能，插件仅保留 Dart 方法签名以保持源码编译兼容。请从业务代码中移除 `enableClarity` 和 `setClarityParam` 调用。
+</Accordion>
+
+<Accordion title="Android 编译找不到 im.zego.effects3:effects-android 怎么办？" defaultOpen="false">
+插件内置的 Android 原生 AAR 位于插件目录的 `android/maven` 下。请在宿主工程的 `android/build.gradle.kts`（或 `build.gradle` / `settings.gradle.kts`）中添加指向该目录的本地 Maven 仓库以及 `https://maven.zego.im/`。
+</Accordion>
+
+<Accordion title="iOS pod install 找不到 ZegoExpressEngine 框架怎么办？" defaultOpen="false">
+若 `zego_express_engine` Flutter 插件的 iOS 原生框架未下载完成，请在运行 `pod install` 前执行 Express Flutter 插件目录下的 `ios/download.sh`，再重新安装 Pods。
+</Accordion>

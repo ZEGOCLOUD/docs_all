@@ -1,0 +1,302 @@
+# 实现图像处理 - 结合实时音视频 Express SDK 使用
+
+---
+
+ZegoEffects Flutter SDK（`zego_effects_plugin`）通过 [ZEGO Express Flutter SDK](/real-time-video-flutter/client-sdk/download-sdk) 的自定义视频前处理能力对本地发布通道（主通道）进行实时图像处理。应用仍由宿主负责创建 Express 引擎、申请摄像头权限、预览、进退房和推流。
+
+## 前提条件
+
+- **开发环境**：
+  - Flutter `>=3.29.0`、Dart `>=3.7.0 <4.0.0`（示例工程基于 Flutter `3.29.2`、Dart `3.7`、JDK 17）。
+  - iOS：Xcode 与 CocoaPods，部署目标 **iOS 13.0 及以上**，真机环境。
+  - Android：Android Studio，`minSdk` **23（Android 6.0）及以上**，`compileSdk 35`；开启美颜处理需 **Android 8.0 且支持 OpenGL ES 3.1 及以上**，否则 SDK 退化为直通原画面。
+- **配套 RTC SDK**：由宿主工程自行集成 `zego_express_engine`（插件与 Express 版本解耦，不锁死具体版本号；示例工程使用 `3.25.0`）。
+- **服务授权**：已获取 AI 美颜授权（`appID`、`appSign`）及 RTC 授权，详情请参考 [在线鉴权](./online-authentication.mdx)。RTC 与美颜可以使用相同或不同的 AppID，两套鉴权相互独立。
+
+<Note title="术语说明">
+- **ZegoEffects**：即构 AI 美颜 SDK。
+- **交付包**：Flutter 插件压缩包（`ZegoEffects-Flutter-3.1.0.zip`），解压后为 `zego_effects_plugin/` 目录，仅包含 Dart 接口、Android 本地 Maven 仓库（`im.zego.effects3:effects-android` AAR）、Android 混淆规则与 iOS `ZegoEffects.xcframework`，**不包含独立资源包**（默认 AI 模型与内置滤镜、肤色、美妆均已直接内嵌于原生二进制中）。
+</Note>
+
+## 集成 SDK
+
+### 新建项目（可选）
+
+<Accordion title="如果已创建 Flutter 项目，可略过此步。" defaultOpen="false">
+
+在开发目录执行 `flutter create` 创建 Flutter 应用工程，并确认 Android 和 iOS 基础工程可正常编译运行。
+
+</Accordion>
+
+### 集成 Express SDK 与 ZegoEffects SDK
+
+<Steps>
+<Step title="获取并解压交付包">
+
+前往 [下载 SDK 和 Demo](../downloads.mdx) 获取 `ZegoEffects-Flutter-3.1.0.zip`，将其解压到项目可访问的本地目录（例如 `plugins/zego_effects_plugin`）。
+
+</Step>
+<Step title="配置 pubspec.yaml 依赖">
+
+在项目 `pubspec.yaml` 中使用 `path` 依赖引入解压后的 `zego_effects_plugin` 目录，并由宿主项目引入兼容版本的 `zego_express_engine`（插件不锁死 Express 版本；详细集成说明请参考 [ZEGO Express Flutter 集成 SDK](/real-time-video-flutter/quick-start/integrating-sdk)）。
+
+```yaml title="pubspec.yaml"
+dependencies:
+  flutter:
+    sdk: flutter
+  zego_effects_plugin:
+    path: ./plugins/zego_effects_plugin
+  zego_express_engine: ^3.0.0
+```
+
+在项目根目录执行：
+
+```bash
+flutter pub get
+```
+
+</Step>
+<Step title="配置 Android 仓库与编译选项">
+
+插件将 Android 原生 AAR 放置在 `zego_effects_plugin/android/maven` 目录。请在宿主工程的 `android/build.gradle.kts`（或 Groovy 版 `android/build.gradle`；若使用 `dependencyResolutionManagement` 则放在 `settings.gradle.kts` 中）添加插件的本地 Maven 仓库及 ZEGO Maven 仓库：
+
+```kotlin title="android/build.gradle.kts"
+allprojects {
+    repositories {
+        google()
+        mavenCentral()
+        maven { url = uri(rootProject.file("../plugins/zego_effects_plugin/android/maven")) }
+        maven { url = uri("https://maven.zego.im/") }
+    }
+}
+```
+
+- 确保 `minSdk` 不低于 `23`，`compileSdk` 为 `35`，Android 构建环境使用 JDK 17。
+- 若宿主工程使用 AGP `8.7.x`，当所用 `zego_express_engine` 版本的内置脚本声明了较旧 AGP 版本时，可在 `android/build.gradle.kts` 中按需对齐子工程 AGP 与 `compileSdk`（参考 `example/android/build.gradle.kts`）。
+- 插件已通过 `android/consumer-rules.pro` 自动附带所需的混淆规则，宿主开启代码混淆时无需额外重复配置。
+
+</Step>
+<Step title="配置 iOS CocoaPods">
+
+在 `ios/Podfile` 中将部署目标设为 `13.0` 及以上，并启用静态链接框架：
+
+```ruby title="ios/Podfile"
+platform :ios, '13.0'
+
+target 'Runner' do
+  use_frameworks! :linkage => :static
+  flutter_install_all_ios_pods File.dirname(File.realpath(__FILE__))
+end
+```
+
+在 `ios` 目录下执行 `pod install`。若 `zego_express_engine` 插件的原生框架尚未下载完成，请在运行 `pod install` 前执行 Express Flutter 插件目录中的 `ios/download.sh`，再重新执行 `pod install`。使用 Xcode 打开 `Runner.xcworkspace`，配置有效的开发者签名与与美颜授权匹配的 Bundle Identifier。
+
+</Step>
+</Steps>
+
+### 设置权限
+
+应用使用摄像头预览和在线鉴权时，需要配置对应系统权限：
+
+- **Android**：在 `android/app/src/main/AndroidManifest.xml` 中声明摄像头与网络权限，并在运行时动态申请摄像头权限（例如使用 `permission_handler`）：
+
+```xml title="android/app/src/main/AndroidManifest.xml"
+<uses-permission android:name="android.permission.CAMERA" />
+<uses-permission android:name="android.permission.INTERNET" />
+```
+
+- **iOS**：在 `ios/Runner/Info.plist` 中添加 `NSCameraUsageDescription`（摄像头权限说明）；如需采集音频，同时添加 `NSMicrophoneUsageDescription`。
+
+## 运行示例源码
+
+如果您已获取包含 `example` 目录的源码包，可按以下步骤在真机运行示例工程：
+
+<Steps>
+<Step title="配置授权信息">
+
+在 `example` 目录下将 `PrivateAuth.example.json` 复制为 `PrivateAuth.json`，填入美颜的 `EFFECTS_APP_ID` 和 `EFFECTS_APP_SIGN`（以及按需填写 `RTC_APP_ID`、`RTC_APP_SIGN`、`RTC_TOKEN`）。确保真机的 `applicationId` / Bundle Identifier 与授权绑定一致。
+
+</Step>
+<Step title="获取依赖并运行">
+
+```bash
+cd example
+flutter pub get
+flutter analyze lib
+flutter run --dart-define-from-file=PrivateAuth.json
+```
+
+</Step>
+</Steps>
+
+## 使用步骤
+
+### API 调用时序
+
+以下时序以结合 ZEGO Express SDK 实现本地美颜预览与推流为例。`create` 完成在线鉴权前即可返回可用实例；实际处理环境由插件在收到 RTC 视频帧回调时自动按帧宽高初始化，无需手动调用 `initEnv`。
+
+```mermaid
+sequenceDiagram
+    participant App as Flutter 应用
+    participant RTC as ZEGO Express SDK
+    participant SDK as ZegoEffectsPlugin
+    Note over App,RTC: Android 端需先配置 video_render_backend=opengl3
+    App->>RTC: createEngineWithProfile
+    App->>SDK: registerEventCallback(onEffectsError: ...)
+    App->>SDK: await create(appID, appSign)
+    SDK-->>App: 返回实例，后台进行在线鉴权
+    App->>SDK: enableSmooth / setSmoothParam 等效果配置
+    App->>SDK: await enableImageProcessing(true)
+    App->>RTC: enableCustomVideoProcessing(true, bufferType)
+    App->>RTC: createCanvasView / startPreview / loginRoom / startPublishingStream
+    loop 逐帧处理
+        RTC->>SDK: 提交采集帧（iOS CVPixelBuffer / Android GLTexture2D）
+        SDK-->>RTC: 回送美颜处理后的画面帧
+    end
+    App->>RTC: stopPublishingStream / stopPreview
+    App->>RTC: enableCustomVideoProcessing(false, Unknown)
+    App->>SDK: await enableImageProcessing(false)
+    App->>SDK: await destroyEventCallback()
+    App->>SDK: await destroy()
+    App->>RTC: destroyCanvasView / logoutRoom / destroyEngine
+```
+
+### 1. 创建 Express 引擎与 Effects 实例
+
+<Steps>
+<Step title="创建 Express 引擎">
+
+在 Android 端，调用 `ZegoExpressEngine.createEngineWithProfile` 前请先设置 `video_render_backend: 'opengl3'`，以确保提供 OpenGL ES 3.x 渲染上下文。随后创建 Express 引擎并配置视频分辨率和帧率（如 720P 30fps）。
+
+</Step>
+<Step title="注册错误监听并创建 Effects 实例">
+
+调用 [ZegoEffectsPlugin.registerEventCallback](../client-sdk/api-reference/class.mdx#registereventcallback) 注册 `onEffectsError` 监听，随后 `await ZegoEffectsPlugin.instance.create(appID, appSign)` 创建实例，详见 [在线鉴权](./online-authentication.mdx)。
+
+</Step>
+</Steps>
+
+### 2. 开启图像处理并启用 Express 自定义视频前处理
+
+<Steps>
+<Step title="配置效果并启用图像处理">
+
+通过 `ZegoEffectsPlugin.instance` 开启所需美颜、美型、滤镜、美妆或背景分割效果，并调用 `await ZegoEffectsPlugin.instance.enableImageProcessing(true)` 将处理器绑定到 Express 自定义视频前处理管线。
+
+</Step>
+<Step title="开启 Express 自定义视频前处理">
+
+调用 `ZegoExpressEngine.instance.enableCustomVideoProcessing`，指定主发布通道的缓冲区类型：
+- **iOS**：`ZegoVideoBufferType.CVPixelBuffer`
+- **Android**：`ZegoVideoBufferType.GLTexture2D`
+
+</Step>
+</Steps>
+
+### 3. 预览与推流完整示例
+
+```dart
+import 'dart:io';
+import 'package:flutter/material.dart';
+import 'package:zego_effects_plugin/zego_effects_defines.dart';
+import 'package:zego_effects_plugin/zego_effects_plugin.dart';
+import 'package:zego_express_engine/zego_express_engine.dart';
+
+Future<Widget?> startWithEffects({
+  required int appID,
+  required String appSign,
+  required String roomID,
+  required String userID,
+  required String streamID,
+}) async {
+  // 1. Android 端在创建 Express 引擎前指定 OpenGL ES 3 渲染后端
+  if (Platform.isAndroid) {
+    await ZegoExpressEngine.setEngineConfig(
+      ZegoEngineConfig(advancedConfig: {'video_render_backend': 'opengl3'}),
+    );
+  }
+
+  // 2. 创建 Express 引擎并配置视频参数
+  await ZegoExpressEngine.createEngineWithProfile(
+    ZegoEngineProfile(
+      appID,
+      ZegoScenario.StandardVideoCall,
+      appSign: appSign,
+    ),
+  );
+  final rtc = ZegoExpressEngine.instance;
+  final videoConfig = ZegoVideoConfig.preset(ZegoVideoConfigPreset.Preset720P)
+    ..fps = 30;
+  await rtc.setVideoConfig(videoConfig);
+
+  // 3. 注册事件回调并创建 Effects 实例
+  await ZegoEffectsPlugin.registerEventCallback(
+    onEffectsError: (int errorCode, String desc) {
+      debugPrint('Effects error $errorCode: $desc');
+    },
+  );
+  final effects = ZegoEffectsPlugin.instance;
+  await effects.create(appID, appSign);
+
+  // 4. 配置美颜效果
+  await effects.enableSmooth(true);
+  await effects.setSmoothParam(ZegoEffectsSmoothParam()..intensity = 80);
+  await effects.enableWhiten(true);
+  await effects.setWhitenParam(ZegoEffectsWhitenParam()..intensity = 50);
+
+  // 5. 启用 Effects 图像处理并开启 Express 自定义视频前处理
+  await effects.enableImageProcessing(true);
+  await rtc.enableCustomVideoProcessing(
+    true,
+    ZegoCustomVideoProcessConfig(
+      Platform.isIOS
+          ? ZegoVideoBufferType.CVPixelBuffer
+          : ZegoVideoBufferType.GLTexture2D,
+    ),
+  );
+
+  // 6. 创建本地预览画布，就绪后开启预览、进房并推流
+  return rtc.createCanvasView((int viewID) async {
+    await rtc.startPreview(
+      canvas: ZegoCanvas(viewID, viewMode: ZegoViewMode.AspectFill),
+    );
+    await rtc.loginRoom(roomID, ZegoUser(userID, userID));
+    await rtc.startPublishingStream(streamID);
+  });
+}
+```
+
+### 4. 释放资源
+
+退出页面或应用切后台时，请严格按以下顺序停止推流与预览、解绑前处理并销毁实例：
+
+```dart
+Future<void> stopWithEffects({
+  required String roomID,
+  int? previewViewID,
+}) async {
+  final rtc = ZegoExpressEngine.instance;
+  final effects = ZegoEffectsPlugin.instance;
+
+  await rtc.stopPublishingStream();
+  await rtc.stopPreview();
+  await rtc.enableCustomVideoProcessing(
+    false,
+    ZegoCustomVideoProcessConfig(ZegoVideoBufferType.Unknown),
+  );
+  await effects.enableImageProcessing(false);
+  await ZegoEffectsPlugin.destroyEventCallback();
+  await effects.destroy();
+  if (previewViewID != null) {
+    await rtc.destroyCanvasView(previewViewID);
+  }
+  await rtc.logoutRoom(roomID);
+  await ZegoExpressEngine.destroyEngine();
+}
+```
+
+## 相关文档
+
+- [如何获取 SDK 的堆栈信息？](https://doc-zh.zego.im/faq/ai-effects-stacktrace)
+- [如何获取 SDK 的日志信息？](https://doc-zh.zego.im/faq/ai-effects-logs)
+- [配置设备性能等级](/ai-effects-flutter-dart/v3/guides/configure-device-performance-levels)
