@@ -5,7 +5,7 @@
 本文介绍如何将 Flutter 项目从 ZegoEffects SDK 2.x 升级到 3.1。
 
 <Note title="升级范围">
-3.1 包含不兼容变更，旧版资源注册、绝对路径选款、马赛克和挂件接口已移除，部分接口返回值与参数类型已调整。升级时需同步替换插件包并在 Android 工程中添加插件内置的本地 Maven 仓库；Express SDK 仍由宿主项目自行维护版本。
+3.1 包含不兼容变更，旧版 `setResources`、路径选款、马赛克和挂件接口已移除，部分接口返回值与参数类型已调整。升级时需同步替换插件包并在 Android 工程中添加本地 Maven 仓库；Express SDK 仍由宿主项目自行维护版本。
 </Note>
 
 请先参考 [集成 SDK](../quick-starts/implement-basic-image-processing.mdx#集成-sdk) 替换插件包并更新 Android 与 iOS 工程配置。
@@ -18,7 +18,7 @@
 | --- | --- | --- |
 | 创建实例 | `Future<int> create(appID, appSign)` | [create](../client-sdk/api-reference/class.mdx#create) 返回 `Future<ZegoEffectsPlugin>` |
 | 授权信息 | `getAuthInfo` | SDK 自动取证（已移除） |
-| 资源加载 | 需在 `create` 前调用 `setResources` / `setResourcesPath` | 默认模型与资源内置（已移除） |
+| 初始化前置 | 需在 `create` 前调用 `setResources` / `setResourcesPath` | 不再需要，直接调用 `create` |
 | 错误通知 | 返回状态码或 `onEffectsError` | 经 [registerEventCallback](../client-sdk/api-reference/class.mdx#registereventcallback) 的 `onEffectsError` 回调 |
 
 ### 移除 setResources 与调整 create 调用
@@ -57,7 +57,7 @@ final int code = await ZegoEffectsPlugin.instance.create(appID, appSign);
 
 #### 移除接口
 
-- 资源与鉴权：`setResources`、`setResourcesPath`、`getResourcesFolder`、`getAuthInfo`。
+- 旧版初始化与鉴权：`setResources`、`setResourcesPath`、`getResourcesFolder`、`getAuthInfo`。
 - 绝对路径选款：`setFilterPath`、`setEyelinerPath`、`setEyeshadowPath`、`setEyelashesPath`、`setBlusherPath`、`setLipstickPath`、`setColoredcontactsPath`、`setMakeupPath`。
 - 挂件：`setPendant`、`setPendantPath`。
 - 背景马赛克：`enableChromaKeyBackgroundMosaic`、`setChromaKeyBackgroundMosaicParam`、`enablePortraitSegmentationBackgroundMosaic`、`setPortraitSegmentationBackgroundMosaicParam`。请改用背景分割虚化接口：
@@ -79,7 +79,7 @@ await ZegoEffectsPlugin.instance.enablePortraitSegmentationBackgroundMosaic(true
 
 #### 滤镜与美妆接口签名变更
 
-`setFilter`、`setMakeup` 及全部 6 项单项美妆（`setEyeliner`、`setEyeshadow`、`setEyelashes`、`setBlusher`、`setLipstick`、`setColoredcontacts`）的参数均由 `String` 素材路径改为强类型 Dart 枚举，清除选款时传入对应枚举的 `.none`：
+`setFilter`、`setMakeup` 及全部 6 项单项美妆（`setEyeliner`、`setEyeshadow`、`setEyelashes`、`setBlusher`、`setLipstick`、`setColoredcontacts`）的参数均由 `String` 路径改为强类型 Dart 枚举，清除选款时传入对应枚举的 `.none`：
 
 <CodeGroup>
 ```dart 新版本用法
@@ -110,17 +110,17 @@ await ZegoEffectsPlugin.instance.setLipstick('MakeupResources/lipstickdir_bean_p
 ```
 </CodeGroup>
 
-## 资源与模型变更
+## 初始化迁移
 
-### 无外部资源包
+### 不再需要调用 setResources
 
-默认 AI 模型、美颜/美型、10 款内置滤镜、5 款内置肤色和 7 类内置美妆均已直接内嵌于插件内置的 Android AAR（`android/maven`）与 iOS `ZegoEffects.xcframework` 原生二进制中，插件**不再附带独立资源包**。请删除项目中 2.x 时期手动拷贝到 Android `assets` 或 iOS `Runner/Resources` 的 `Models` 与 `Resources` 目录，并移除 `setResources` / `setResourcesPath` / `getResourcesFolder` 调用。
+升级到 3.1 后，不再需要调用 `setResources`、`setResourcesPath` 或 `getResourcesFolder`，请直接删除旧版本中的相关调用以及之前手动引入工程的 `Models`、`Resources` 目录。
 
 自定义背景替换（人像分割与绿幕分割）直接传入应用可读取的本地图片绝对路径。
 
 ## 帧处理与依赖变更
 
-- **Express SDK 版本解耦**：插件 `pubspec.yaml` 与 iOS `podspec` 不再锁死 `zego_express_engine` 版本，由宿主应用自行引入和维护 Express SDK（iOS 通过运行时反射对接 `ZegoCustomVideoProcessManager`，Android 依赖宿主引入的 `:zego_express_engine` 模块）。
+- **Express SDK 版本解耦**：插件不再锁死 `zego_express_engine` 版本，由宿主应用自行集成和维护 ZEGO Express SDK。
 - **Android 渲染后端**：在 Android 端调用 `ZegoExpressEngine.createEngineWithProfile` 前，需设置 `video_render_backend: 'opengl3'`。
 - **自动环境初始化**：处理环境分辨率由 Express 视频帧回调自动获取并初始化；保留的 `initEnv` / `uninitEnv` 调用会触发管线重置，旧代码无需删除也可兼容。
 
@@ -141,7 +141,7 @@ await ZegoEffectsPlugin.instance.setLipstick('MakeupResources/lipstickdir_bean_p
 </Accordion>
 
 <Accordion title="Android 编译找不到 im.zego.effects3:effects-android 怎么办？" defaultOpen="false">
-插件内置的 Android 原生 AAR 位于插件目录的 `android/maven` 下。请在宿主工程的 `android/build.gradle.kts`（或 `build.gradle` / `settings.gradle.kts`）中添加指向该目录的本地 Maven 仓库以及 `https://maven.zego.im/`。
+请在宿主工程的 `android/build.gradle.kts`（或 `build.gradle` / `settings.gradle.kts`）中添加指向插件目录下 `android/maven` 的本地仓库以及 `https://maven.zego.im/`。
 </Accordion>
 
 <Accordion title="iOS pod install 找不到 ZegoExpressEngine 框架怎么办？" defaultOpen="false">

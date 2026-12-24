@@ -5,7 +5,7 @@
 本文介绍如何将 React Native 项目从 ZegoEffects SDK 2.x 升级到 3.1。
 
 <Note title="升级范围">
-3.1 包含不兼容变更，旧版资源注册、离线 License 取证和部分效果接口已调整或移除。升级时需同步替换封装包并在 Android 工程中配置插件内置的本地 Maven 仓库；Express SDK 仍由宿主项目自行维护版本。
+3.1 包含不兼容变更，旧版 `setResources`、离线 License 取证和部分效果接口已调整或移除。升级时需同步替换安装包并在 Android 工程中配置本地 Maven 仓库；Express SDK 仍由宿主项目自行维护版本。
 </Note>
 
 请先参考 [集成 SDK](../quick-starts/implement-basic-image-processing.mdx#集成-sdk) 替换封装包并更新 Android 与 iOS 原生工程配置。
@@ -54,10 +54,10 @@ const effects = new ZegoEffects(appID, appSign);
 - 新增 [enableNarrowFace](../client-sdk/api-reference/class.mdx#enablenarrowface) 和 [setNarrowFaceParam](../client-sdk/api-reference/class.mdx#setnarrowfaceparam)，用于窄脸调节，范围 `[-100, 100]`。
 - 新增 `on('faceDetectionResult', ...)` 事件监听，支持按帧接收 [ZegoEffectsFaceDetectionResult](../client-sdk/api-reference/struct.mdx#zegoeffectsfacedetectionresult) 数组。
 
-#### 移除旧版资源注册、鉴权与设备查询接口
+#### 移除旧版初始化、鉴权与设备查询接口
 
 - `setResources`、`getAuthInfo`、`getDeviceLevel`、`setSkinColorResPath`、`initEnv`、`uninitEnv` 已从公开 API 移除，请删除相关调用。
-- 默认模型、滤镜、肤色和美妆资源随原生 SDK 自动加载；处理环境尺寸由 Express RTC 帧回调自动初始化与释放，无需手动调用 `initEnv` / `uninitEnv`。
+- 升级后不再需要调用 `setResources`；处理环境尺寸由 Express 视频帧回调自动管理，无需手动调用 `initEnv` / `uninitEnv`。
 - 性能档位配置请改用 [setAdvancedConfig](../client-sdk/api-reference/class.mdx#setadvancedconfig)，详见 [配置设备性能等级](../guides/configure-device-performance-levels.mdx)。
 
 #### 背景马赛克接口移除
@@ -79,7 +79,7 @@ effects.enablePortraitSegmentationBackgroundMosaic(true);
 
 #### 滤镜与美妆接口变更
 
-滤镜与 7 类美妆（眼线、眼影、眼睫毛、腮红、口红、美瞳、风格妆）均改为内置枚举选款，不再传入本地资源路径：
+滤镜与 7 类美妆（眼线、眼影、眼睫毛、腮红、口红、美瞳、风格妆）均改为枚举选款，不再传入本地文件路径：
 
 - 选款与调参统一通过 `setFilterParam` / `setBlusherParam` / `setMakeupParam` 等接口传入 `{ type, intensity }`；仅需调整强度时可省略 `type`。
 - 清除选款可传入 `type: ZegoEffectsXxxType.None`，或调用对应的 `enableXxx(false)`。
@@ -112,19 +112,19 @@ effects.setLipstickParam({ intensity: 50 });
 ```
 </CodeGroup>
 
-## 资源与模型变更
+## 初始化迁移
 
-### 无外部资源包
+### 不再需要调用 setResources
 
-默认 AI 模型、美颜/美型、内置滤镜、内置肤色和内置美妆均已直接内嵌于封装包内的 Android AAR（`android/maven`）与 iOS `ZegoEffects.xcframework` 原生二进制中，SDK **不再附带独立资源包**。请删除项目中 2.x 时期手动拷贝到 Android `assets` 或 iOS Xcode 工程的 `Resources` 和 `Models` 目录，并移除 `setResources` 调用。
+升级到 3.1 后，不再需要调用 `setResources`，请直接删除旧版本中的 `setResources` 调用以及之前手动引入工程的 `Resources`、`Models` 目录。
 
 自定义背景替换（人像分割与绿幕分割）直接传入应用可读取的本地图片绝对路径。
 
 ## 帧处理与依赖变更
 
-- **Express SDK 版本解耦**：封装包不锁死 `zego-express-engine-reactnative` 版本，由宿主应用自行安装并维护 Express SDK（iOS 通过运行时反射对接 `ZegoCustomVideoProcessManager`，Android 依赖宿主引入的 `:zego-express-engine-reactnative` 模块）。
+- **Express SDK 版本解耦**：不再锁死 `zego-express-engine-reactnative` 版本，由宿主应用自行集成和维护 Express SDK。
 - **Android 渲染后端**：创建 Express 引擎前需配置 `video_render_backend: 'opengl3'`，并确保开启自定义视频前处理时 Android 传入 `ZegoVideoBufferType.GLTexture2D`，iOS 传入 `ZegoVideoBufferType.CVPixelBuffer`。
-- **高级配置保留字段**：`setAdvancedConfig` 由封装层自动固定 `async_perception = "0"` 和 `video_pipeline = "1"`（Android 端另固定 `portrait_texture_top_first = "1"`），确保与 Express 视频前处理帧配对一致。
+- **视频前处理管线自动管理**：与 Express 自定义视频前处理相关的管线参数由 SDK 自动管理，调用 `setAdvancedConfig` 时无需手动配置。
 
 ## 功能下线与行为变更
 
@@ -133,7 +133,7 @@ effects.setLipstickParam({ intensity: 50 });
 | 清晰度（`enableClarity` / `setClarityParam`） | 保留链式公开签名以兼容旧代码；3.x 暂不提供该能力，调用后会通过 `error` 事件上报错误码 `-10001`。 |
 | 挂件、背景马赛克 | 3.x 已下线，请删除相关调用，背景遮挡改用背景虚化。 |
 | `setResources` / `getAuthInfo` / `getDeviceLevel` | 已移除。 |
-| 滤镜与美妆选款 | 改为内置枚举选款，不再接受自定义资源路径。 |
+| 滤镜与美妆选款 | 改为枚举选款，不再传入文件路径。 |
 | 扩展错误码区间 | 原生扩展错误码统一调整为 `5900001`～`5900009`，请更新业务侧错误处理分支。 |
 
 ## 常见问题
@@ -143,7 +143,7 @@ effects.setLipstickParam({ intensity: 50 });
 </Accordion>
 
 <Accordion title="Android 编译提示找不到 im.zego.effects3:effects-android 怎么办？" defaultOpen="false">
-封装包将 Android 原生 AAR 放置在 `node_modules/@zegocloud/zego-effects-reactnative/android/maven` 下。请在宿主工程的 `android/build.gradle`（或 `settings.gradle` 的 `dependencyResolutionManagement`）中添加该本地 Maven 仓库与 `https://maven.zego.im/`。
+请在宿主工程的 `android/build.gradle`（或 `settings.gradle` 的 `dependencyResolutionManagement`）中添加 `node_modules/@zegocloud/zego-effects-reactnative/android/maven` 本地仓库与 `https://maven.zego.im/`。
 </Accordion>
 
 <Accordion title="收到 5900008 或 5900009 怎么办？" defaultOpen="false">
