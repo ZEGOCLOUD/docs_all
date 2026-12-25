@@ -1,0 +1,151 @@
+# 升级指南 - 3.1 版本
+
+---
+
+本文介绍如何将 React Native 项目从 ZegoEffects SDK 2.x 升级到 3.1。
+
+<Note title="升级范围">
+3.1 包含不兼容变更，旧版 `setResources`、离线 License 取证和部分效果接口已调整或移除。升级时需同步替换安装包并在 Android 工程中配置本地 Maven 仓库；Express SDK 仍由宿主项目自行维护版本。
+</Note>
+
+请先参考 [集成 SDK](../quick-starts/implement-basic-image-processing.mdx#集成-sdk) 替换封装包并更新 Android 与 iOS 原生工程配置。
+
+## 在线鉴权迁移
+
+### 新旧入口对照
+
+| 项目 | 2.x | 3.1 |
+| --- | --- | --- |
+| 创建实例 | `new ZegoEffects(appID, appSign)` 或旧版 License 创建 | [ZegoEffects.create](../client-sdk/api-reference/class.mdx#create) |
+| 授权信息 | `getAuthInfo` | 已移除，不再需要 |
+| License | 业务服务器申请后注入 | 在线鉴权自动完成，无需手动申请或注入 |
+| 错误通知 | `on('error', ...)` | `on('error', (errorCode, desc) => ...)` |
+
+### 使用静态入口创建并监听错误
+
+3.1 统一使用 `ZegoEffects.create(appID, appSign)` 创建实例，构造函数为私有。实例同步返回，原生创建与在线鉴权在后台执行，请在取得实例后立即注册 `error` 监听：
+
+<CodeGroup>
+```ts 新版本用法
+import { ZegoEffects } from '@zegocloud/zego-effects-reactnative';
+
+// !mark
+const effects = ZegoEffects.create(appID, appSign);
+// !mark(1:3)
+effects.on('error', (errorCode, desc) => {
+  console.warn(`Effects error ${errorCode}: ${desc}`);
+});
+```
+
+```ts 旧版本用法
+import ZegoEffects from '@zegocloud/zego-effects-reactnative';
+
+// !mark
+await ZegoEffects.setResources();
+// !mark
+const effects = new ZegoEffects(appID, appSign);
+```
+</CodeGroup>
+
+## 接口变更
+
+#### 新增窄脸与人脸检测事件接口
+
+- 新增 [enableNarrowFace](../client-sdk/api-reference/class.mdx#enablenarrowface) 和 [setNarrowFaceParam](../client-sdk/api-reference/class.mdx#setnarrowfaceparam)，用于窄脸调节，范围 `[-100, 100]`。
+- 新增 `on('faceDetectionResult', ...)` 事件监听，支持按帧接收 [ZegoEffectsFaceDetectionResult](../client-sdk/api-reference/struct.mdx#zegoeffectsfacedetectionresult) 数组。
+
+#### 移除旧版初始化、鉴权与设备查询接口
+
+- `setResources`、`getAuthInfo`、`getDeviceLevel`、`setSkinColorResPath`、`initEnv`、`uninitEnv` 已从公开 API 移除，请删除相关调用。
+- 升级后不再需要调用 `setResources`；处理环境尺寸由 Express 视频帧回调自动管理，无需手动调用 `initEnv` / `uninitEnv`。
+- 性能档位配置请改用 [setAdvancedConfig](../client-sdk/api-reference/class.mdx#setadvancedconfig)，详见 [配置设备性能等级](../guides/configure-device-performance-levels.mdx)。
+
+#### 背景马赛克接口移除
+
+`enableChromaKeyBackgroundMosaic`、`setChromaKeyBackgroundMosaicParam`、`enablePortraitSegmentationBackgroundMosaic`、`setPortraitSegmentationBackgroundMosaicParam` 及 `ZegoEffectsMosaicType` 已移除，请改用背景分割虚化接口：
+
+<CodeGroup>
+```ts 新版本用法
+// !mark
+effects.enablePortraitSegmentationBackgroundBlur(true);
+effects.setPortraitSegmentationBackgroundBlurParam({ intensity: 50 });
+```
+
+```ts 旧版本用法
+// !mark
+effects.enablePortraitSegmentationBackgroundMosaic(true);
+```
+</CodeGroup>
+
+#### 滤镜与美妆接口变更
+
+滤镜与 7 类美妆（眼线、眼影、眼睫毛、腮红、口红、美瞳、风格妆）均改为枚举选款，不再传入本地文件路径：
+
+- 选款与调参统一通过 `setFilterParam` / `setBlusherParam` / `setMakeupParam` 等接口传入 `{ type, intensity }`；仅需调整强度时可省略 `type`。
+- 清除选款可传入 `type: ZegoEffectsXxxType.None`，或调用对应的 `enableXxx(false)`。
+- 肤色调整通过 [enableSkinColor](../client-sdk/api-reference/class.mdx#enableskincolor) 与 [setSkinColorParam](../client-sdk/api-reference/class.mdx#setskincolorparam) 传入 [ZegoEffectsSkinColorType](../client-sdk/api-reference/enum.mdx#zegoeffectsskincolortype) 枚举。
+
+<CodeGroup>
+```ts 新版本用法
+import {
+  ZegoEffectsFilterType,
+  ZegoEffectsLipstickType,
+} from '@zegocloud/zego-effects-reactnative';
+
+// !mark
+effects.setFilterParam({ type: ZegoEffectsFilterType.Night, intensity: 50 });
+// !mark
+effects.setLipstickParam({ type: ZegoEffectsLipstickType.CameoPink, intensity: 50 });
+
+// 清除选款
+effects.enableFilter(false);
+effects.enableLipstick(false);
+```
+
+```ts 旧版本用法
+// !mark
+effects.setFilter('/assets/filter/night');
+effects.setFilterParam({ intensity: 50 });
+// !mark
+effects.setLipstick('/assets/lipstick/cameo_pink');
+effects.setLipstickParam({ intensity: 50 });
+```
+</CodeGroup>
+
+## 初始化迁移
+
+### 不再需要调用 setResources
+
+升级到 3.1 后，不再需要调用 `setResources`，请直接删除旧版本中的 `setResources` 调用以及之前手动引入工程的 `Resources`、`Models` 目录。
+
+自定义背景替换（人像分割与绿幕分割）直接传入应用可读取的本地图片绝对路径。
+
+## 帧处理与依赖变更
+
+- **Express SDK 版本解耦**：不再锁死 `zego-express-engine-reactnative` 版本，由宿主应用自行集成和维护 Express SDK。
+- **Android 渲染后端**：创建 Express 引擎前需配置 `video_render_backend: 'opengl3'`，并确保开启自定义视频前处理时 Android 传入 `ZegoVideoBufferType.GLTexture2D`，iOS 传入 `ZegoVideoBufferType.CVPixelBuffer`。
+- **视频前处理管线自动管理**：与 Express 自定义视频前处理相关的管线参数由 SDK 自动管理，调用 `setAdvancedConfig` 时无需手动配置。
+
+## 功能下线与行为变更
+
+| 项目 | 变更 |
+| --- | --- |
+| 清晰度（`enableClarity` / `setClarityParam`） | 保留链式公开签名以兼容旧代码；3.x 暂不提供该能力，调用后会通过 `error` 事件上报错误码 `-10001`。 |
+| 挂件、背景马赛克 | 3.x 已下线，请删除相关调用，背景遮挡改用背景虚化。 |
+| `setResources` / `getAuthInfo` / `getDeviceLevel` | 已移除。 |
+| 滤镜与美妆选款 | 改为枚举选款，不再传入文件路径。 |
+| 扩展错误码区间 | 原生扩展错误码统一调整为 `5900001`～`5900009`，请更新业务侧错误处理分支。 |
+
+## 常见问题
+
+<Accordion title="升级后调用 enableClarity 报错 -10001 怎么办？" defaultOpen="false">
+3.x 暂不提供清晰度功能，封装层为保持兼容保留了接口签名，调用后会经 `error` 事件回调 `-10001`（`UNSUPPORTED_FEATURE`）。请从业务代码中移除 `enableClarity` 和 `setClarityParam` 调用。
+</Accordion>
+
+<Accordion title="Android 编译提示找不到 im.zego.effects3:effects-android 怎么办？" defaultOpen="false">
+请在宿主工程的 `android/build.gradle`（或 `settings.gradle` 的 `dependencyResolutionManagement`）中添加 `node_modules/@zegocloud/zego-effects-reactnative/android/maven` 本地仓库与 `https://maven.zego.im/`。
+</Accordion>
+
+<Accordion title="收到 5900008 或 5900009 怎么办？" defaultOpen="false">
+Android 上 `5900008` 表示设备缺少 OpenGL ES 3.1，`5900009` 表示系统低于 Android 8.0。这两种情况都会返回直通实例，Express 预览与推流继续输出原始画面，业务无需视为崩溃。详情请参考 [常见错误码](../error-codes.mdx#android-passthrough)。
+</Accordion>

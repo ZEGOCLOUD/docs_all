@@ -1,0 +1,315 @@
+# 实现图像处理 - 结合实时音视频 Express SDK 使用
+
+---
+
+ZegoEffects React Native SDK（`@zegocloud/zego-effects-reactnative`）通过 [ZEGO Express React Native SDK](/real-time-video-rn/client-sdk/download-sdk) 的自定义视频前处理能力对本地发布通道（主通道）进行实时图像处理。应用仍由宿主负责创建 Express 引擎、申请摄像头权限、预览、进退房和推流。
+
+## 前提条件
+
+- **开发环境**：
+  - React Native `0.72` 及以上（示例工程基于 `0.72.17`），Node.js 20 及以上，JDK 17，Gradle 8.0。
+  - iOS：Xcode 与 CocoaPods，部署目标 **iOS 13.0 及以上**，真机环境。
+  - Android：Android Studio，`minSdk` **23（Android 6.0）及以上**；开启美颜处理需 **Android 8.0 且支持 OpenGL ES 3.1 及以上**，否则 SDK 退化为直通原画面。
+- **配套 RTC SDK**：由宿主工程自行集成 `zego-express-engine-reactnative`（不锁死 Express 版本；示例工程使用 `3.25.0`）。
+- **服务授权**：已获取 AI 美颜授权（`appID`、`appSign`）及 RTC 授权，详情请参考 [在线鉴权](./online-authentication.mdx)。RTC 与美颜可以使用相同或不同的 AppID，两套鉴权相互独立。
+
+<Note title="术语说明">
+- **ZegoEffects**：即构 AI 美颜 SDK。
+- **交付包**：React Native 本地安装包（`ZegoEffects-ReactNative-3.1.0.tgz`）。
+</Note>
+
+## 集成 SDK
+
+### 新建项目（可选）
+
+<Accordion title="如果已创建 React Native 项目，可略过此步。" defaultOpen="false">
+
+在开发目录初始化 React Native 0.72.x 工程，并确认 Android 和 iOS 基础工程可正常编译运行。
+
+</Accordion>
+
+### 集成 Express SDK
+
+在项目根目录安装 ZEGO Express React Native SDK（与 Express 版本解耦，您可直接沿用项目已集成的 Express 版本；详细集成步骤请参考 [ZEGO Express React Native 集成 SDK](/real-time-video-rn/quick-start/integrating-sdk)）：
+
+```bash
+npm install zego-express-engine-reactnative
+```
+
+### 导入 ZegoEffects SDK
+
+<Steps>
+<Step title="获取交付包">
+
+前往 [下载 SDK 和 Demo](../downloads.mdx) 获取 `ZegoEffects-ReactNative-3.1.0.tgz`。
+
+</Step>
+<Step title="安装本地包">
+
+在 React Native 项目根目录安装交付包：
+
+```bash
+npm install ./path/to/ZegoEffects-ReactNative-3.1.0.tgz
+```
+
+</Step>
+<Step title="配置 Android 仓库">
+
+请在宿主工程的 `android/build.gradle` 的 `allprojects.repositories` 中添加 SDK 包内的本地 Maven 仓库和 ZEGO Maven 仓库（若工程启用了 `dependencyResolutionManagement`，请添加到 `android/settings.gradle` 的对应 `repositories` 块中）：
+
+```groovy title="android/build.gradle"
+allprojects {
+    repositories {
+        maven { url uri("$rootDir/../node_modules/@zegocloud/zego-effects-reactnative/android/maven") }
+        maven { url 'https://maven.zego.im/' }
+        google()
+        mavenCentral()
+    }
+}
+```
+
+确认 `android/build.gradle` 中 `minSdkVersion` 不低于 `23`，且 Android 构建环境使用 JDK 17。
+
+</Step>
+<Step title="配置 iOS CocoaPods">
+
+确保 `ios/Podfile` 的部署目标为 `13.0` 及以上（`platform :ios, '13.0'`），且宿主项目已按 Express SDK 文档正常集成 `zego-express-engine-reactnative`，随后在 `ios` 目录安装 Pods：
+
+```bash
+cd ios
+pod install
+```
+
+在 Xcode 中打开 `.xcworkspace`，配置有效的开发者签名与与美颜授权匹配的 Bundle Identifier。
+
+</Step>
+</Steps>
+
+### 设置权限
+
+应用使用摄像头预览和在线鉴权时，需要配置对应系统权限：
+
+- **Android**：在 `android/app/src/main/AndroidManifest.xml` 中声明网络与摄像头权限，并在运行时使用 `PermissionsAndroid` 动态申请摄像头权限：
+
+```xml title="android/app/src/main/AndroidManifest.xml"
+<uses-permission android:name="android.permission.INTERNET" />
+<uses-permission android:name="android.permission.CAMERA" />
+```
+
+- **iOS**：在 `ios/<AppName>/Info.plist` 中添加 `NSCameraUsageDescription`（摄像头权限说明）；如需采集音频，同时添加 `NSMicrophoneUsageDescription`。
+
+## 运行示例源码
+
+如果您已获取包含 `example` 目录的源码包，可按以下步骤运行示例工程验证效果：
+
+<Steps>
+<Step title="配置授权信息">
+
+在 `example` 目录中，将 `PrivateAuth.example.json` 复制为 `PrivateAuth.json`，填入美颜的 `appID` 和 `appSign`。如需使用独立的 RTC 项目，可另行填写 `rtcAppID`、`rtcAppSign` 及 `rtcToken`。
+
+</Step>
+<Step title="安装依赖并检查类型">
+
+```bash
+cd example
+npm install --install-links
+npm run typecheck
+```
+
+</Step>
+<Step title="编译运行">
+
+- **Android**：确认 `example/android/app/build.gradle` 的 `applicationId` 与授权匹配，在 `example/android` 下使用 JDK 17 编译或运行 `npm run android`。
+- **iOS**：在 `example/ios` 执行 `pod install`，使用 Xcode 打开 `EffectsDemo.xcworkspace`，选择与授权匹配的 Bundle Identifier、开发者签名和真机设备运行。
+
+</Step>
+</Steps>
+
+## 使用步骤
+
+### API 调用时序
+
+以下时序以结合 ZEGO Express SDK 实现本地美颜预览与推流为例。`ZegoEffects.create` 同步交付实例，后台异步完成在线鉴权；实际处理环境由封装层在收到 RTC 视频帧回调时自动按帧宽高初始化，无需手动调用 `initEnv`。
+
+```mermaid
+sequenceDiagram
+    participant App as React Native 应用
+    participant RTC as ZEGO Express SDK
+    participant SDK as ZegoEffects SDK
+    Note over App,RTC: Android 端需先配置 video_render_backend=opengl3
+    App->>RTC: createEngineWithProfile
+    App->>SDK: ZegoEffects.create(appID, appSign)
+    SDK-->>App: 同步返回实例，后台进行在线鉴权
+    App->>SDK: on('error', listener)
+    App->>RTC: enableCustomVideoProcessing(true, bufferType, Main)
+    App->>SDK: await enableImageProcessing(true)
+    App->>SDK: enableSmooth / setSmoothParam 等效果配置
+    App->>RTC: startPreview / loginRoom / startPublishingStream
+    loop 逐帧处理
+        RTC->>SDK: 提交采集帧（iOS CVPixelBuffer / Android GLTexture2D）
+        SDK-->>RTC: 回送美颜处理后的画面帧
+    end
+    App->>RTC: stopPublishingStream / stopPreview
+    App->>RTC: enableCustomVideoProcessing(false, undefined, Main)
+    App->>SDK: await enableImageProcessing(false)
+    App->>SDK: await destroy()
+    App->>RTC: logoutRoom / destroyEngine
+```
+
+### 1. 创建 Express 引擎与 Effects 实例
+
+<Steps>
+<Step title="创建 Express 引擎">
+
+在 Android 端，调用 `createEngineWithProfile` 之前请先设置 `video_render_backend: 'opengl3'`，以提供 OpenGL ES 3.x 渲染上下文。随后创建 Express 引擎并按需配置视频分辨率与帧率（例如 720P 30fps）。
+
+</Step>
+<Step title="创建 Effects 实例并监听错误">
+
+调用 [ZegoEffects.create](../client-sdk/api-reference/class.mdx#create) 创建美颜实例，并立即注册 `error` 回调，详见 [在线鉴权](./online-authentication.mdx)。
+
+</Step>
+</Steps>
+
+### 2. 开启自定义视频前处理并挂载美颜
+
+<Steps>
+<Step title="开启 Express 自定义视频前处理">
+
+调用 Express 的 `enableCustomVideoProcessing`，指定主发布通道的缓冲区类型：
+- **iOS**：`ZegoVideoBufferType.CVPixelBuffer`
+- **Android**：`ZegoVideoBufferType.GLTexture2D`
+
+</Step>
+<Step title="启用 Effects 图像处理并配置效果">
+
+调用 `await effects.enableImageProcessing(true)` 将 Effects 处理器绑定到 Express 自定义视频前处理，然后通过链式接口开启所需效果（如磨皮、美白、瘦脸等）。更多功能请参考 [美颜](../guides/face-beautification.mdx)、[美型](../guides/shape-retouch.mdx)、[滤镜](../guides/filters.mdx)、[美妆](../guides/makeups.mdx) 和 [背景分割](../guides/background-segmentation.mdx)。
+
+</Step>
+</Steps>
+
+### 3. 预览与推流完整示例
+
+```tsx
+import { findNodeHandle, PermissionsAndroid, Platform } from 'react-native';
+import ZegoExpressEngine, {
+  ZegoPublishChannel,
+  ZegoScenario,
+  ZegoVideoBufferType,
+  ZegoVideoConfig,
+  ZegoVideoConfigPreset,
+  ZegoViewMode,
+} from 'zego-express-engine-reactnative';
+import { ZegoEffects } from '@zegocloud/zego-effects-reactnative';
+
+const channel = ZegoPublishChannel.Main;
+
+async function startWithEffects(
+  previewRef: React.RefObject<any>,
+  appID: number,
+  appSign: string,
+  roomID: string,
+  userID: string,
+  streamID: string,
+) {
+  // 1. Android 动态申请摄像头权限
+  if (Platform.OS === 'android') {
+    const granted = await PermissionsAndroid.request(
+      PermissionsAndroid.PERMISSIONS.CAMERA,
+    );
+    if (granted !== PermissionsAndroid.RESULTS.GRANTED) {
+      throw new Error('Camera permission denied');
+    }
+    // 创建 Express 引擎前配置 OpenGL ES 3 渲染后端
+    await ZegoExpressEngine.setEngineConfig({
+      advancedConfig: { video_render_backend: 'opengl3' },
+    });
+  }
+
+  // 2. 创建 Express 引擎并配置采集/编码参数
+  const engine = await ZegoExpressEngine.createEngineWithProfile({
+    appID,
+    appSign,
+    scenario: ZegoScenario.StandardVideoCall,
+  });
+
+  const videoConfig = new ZegoVideoConfig(ZegoVideoConfigPreset.Preset720P);
+  await engine.setVideoConfig(
+    {
+      ...videoConfig,
+      // React Native 预设宽高按横屏存储，竖屏采集时对调宽高
+      captureWidth: videoConfig.captureHeight,
+      captureHeight: videoConfig.captureWidth,
+      encodeWidth: videoConfig.encodeHeight,
+      encodeHeight: videoConfig.encodeWidth,
+      fps: 30,
+    },
+    channel,
+  );
+
+  // 3. 创建 Effects 实例并立即监听错误
+  const effects = ZegoEffects.create(appID, appSign);
+  effects.on('error', (errorCode, desc) => {
+    console.warn(`Effects error ${errorCode}: ${desc}`);
+  });
+
+  // 4. 开启 Express 自定义视频前处理并挂载 Effects
+  await engine.enableCustomVideoProcessing(
+    true,
+    {
+      bufferType:
+        Platform.OS === 'ios'
+          ? ZegoVideoBufferType.CVPixelBuffer
+          : ZegoVideoBufferType.GLTexture2D,
+    },
+    channel,
+  );
+  await effects.enableImageProcessing(true);
+
+  // 5. 开启美颜效果（支持链式调用）
+  effects
+    .enableSmooth(true)
+    .setSmoothParam({ intensity: 80 })
+    .enableWhiten(true)
+    .setWhitenParam({ intensity: 50 });
+
+  // 6. 开启本地预览、进房并推流
+  const reactTag = findNodeHandle(previewRef.current);
+  if (reactTag) {
+    await engine.startPreview(
+      { reactTag, viewMode: ZegoViewMode.AspectFill, backgroundColor: 0 },
+      channel,
+    );
+  }
+  await engine.loginRoom(roomID, { userID, userName: userID });
+  await engine.startPublishingStream(streamID, channel, undefined);
+
+  return { engine, effects };
+}
+```
+
+### 4. 释放资源
+
+退出页面或应用进入后台时，请严格按照以下顺序停止推流与预览、解绑前处理并销毁实例，避免残留纹理或原生回调竞态：
+
+```ts
+async function stopWithEffects(
+  engine: ZegoExpressEngine,
+  effects: ZegoEffects,
+  roomID: string,
+) {
+  await engine.stopPublishingStream(ZegoPublishChannel.Main);
+  await engine.stopPreview(ZegoPublishChannel.Main);
+  await engine.enableCustomVideoProcessing(false, undefined, ZegoPublishChannel.Main);
+  await effects.enableImageProcessing(false);
+  await effects.destroy();
+  await engine.logoutRoom(roomID);
+  await ZegoExpressEngine.destroyEngine();
+}
+```
+
+## 相关文档
+
+- [如何获取 SDK 的堆栈信息？](https://doc-zh.zego.im/faq/ai-effects-stacktrace)
+- [如何获取 SDK 的日志信息？](https://doc-zh.zego.im/faq/ai-effects-logs)
+- [配置设备性能等级](/ai-effects-react-native-javascript/v3/guides/configure-device-performance-levels)
