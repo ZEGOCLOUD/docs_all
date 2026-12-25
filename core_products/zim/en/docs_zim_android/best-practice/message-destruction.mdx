@@ -16,16 +16,26 @@ export const onMessageReceiptChangedMap = {
 
 ## Feature overview
 
-Burn-after-reading is a signature capability for secret chat and privacy-focused communication scenarios. Sensitive content does not stay in the chat history permanently; it is automatically deleted from both parties' conversation records upon expiration or after being read.
-Timed destruct means that messages are automatically deleted from both parties' conversation records after a specified time, regardless of whether they have been read.
+Burn-after-reading and timed deletion both delete messages automatically after a specified duration. The countdown starts at a different time for each feature.
 
-| Requirement | Implementation | Description |
-|-|-|-|
-| Disappears only after the other party reads it (strict burn-after-reading) | Burn-after-reading (combined implementation) | Timed destruct has no "disappears after being read" semantics; using it alone also destructs unread messages |
-| Disappears after a fixed time since being sent (unread messages included) | Timed destruct (native) | Lowest implementation cost; it is recommended to provide a "timed destruct" hint in the product UI |
-| Both semantics are required (common in secret chat) | Burn-after-reading first | Timed destruct can be added as a fallback for unread scenarios; the two capabilities can be enabled at the same time without conflict |
+- **Burn-after-reading** starts when the recipient reads the message and successfully reports it as read. Unread messages do not start a countdown.
+- **Timed deletion** starts when the message is sent. The message expires even if it remains unread.
+
+### Choose an approach
+
+| Requirement | Recommended approach | Implementation |
+| --- | --- | --- |
+| Delete a one-on-one message after the recipient reads it | Built-in burn-after-reading on supported SDKs | Set the conversation duration, enable read receipts when sending, and report the message as read after viewing it. |
+| Delete a one-on-one or group message after sending | Conversation-level timed deletion | Set the duration for the conversation. No read receipt is required. |
+| Delete messages after reading on earlier SDKs | Combine read receipts with the message deletion API | Calculate the expiration time from the read time and handle deletion on both clients. |
 
 ## Implementation
+
+### Built-in burn-after-reading
+
+In ZIM SDK 3.4.0 and later, call `setConversationMessageDestructAfterReadDuration` to set the burn-after-reading duration for a one-on-one conversation. The sender enables read receipts for each message. After the recipient reads a message and successfully reports it as read, all devices of both participants use the same `destructTime` to display the countdown. When the deletion event arrives, update the UI without calling `deleteMessages` again.
+
+For details, see [Set burn-after-reading for a one-on-one conversation](../Guides/Conversation/destruct-after-read.mdx).
 
 ### Conversation-level timed message destruct (native capability)
 
@@ -53,9 +63,9 @@ In versions earlier than 3.1.0:
 Therefore, it is recommended to apply a minimum version gate (3.1.0+) to conversations using timed destruct. If the requirement is not met, block the enabling of timed destruct and guide users to upgrade the client.
 </Accordion>
 
-### Strict burn-after-reading (combined implementation)
+### Burn-after-reading on earlier SDKs
 
-If the product defines that a message must "disappear only after the other party reads it", ZIM can implement **burn-after-reading** by combining "message receipt read time + message deletion":
+For clients without native support, implement read-based deletion on both clients as follows.
 
 1. **Message extended data**: extendedData (visible to the peer end) carries the "burn flag" so that the receiving end can identify that the message requires burn-after-reading.
 2. **Message receipts** form the read notification link (enable hasReceipt when sending; the recipient calls sendMessageReceiptsRead after viewing).
@@ -134,7 +144,7 @@ Four key design points:
 - **Handling onMessageDeleted is a must for multi-device login**: Both paths rely on this callback to keep multiple devices consistent;
 - **UI expectation management**: Display the burn indicator and the countdown/burn style on the chat page.
 
-## Integration example
+## Examples of timed deletion and burn-after-reading on earlier SDKs
 
 :::if{props.platform=undefined}
 ```java
@@ -381,23 +391,23 @@ final result = await ZIM.getInstance()!.callExperimentalAPI('{"method":"getSDKTi
 ## FAQ
 
 <Accordion title="Does ZIM have built-in burn-after-reading?" defaultOpen="false">
-There is no strict "destruct after reading" switch. The native capability is conversation-level timed message destruct (3.1.0+, Enterprise plan), but its countdown starts when the message is sent and is independent of whether it has been read, so it only satisfies the "disappears after a time limit" semantics. If the requirement is "disappears only after being read", it must be implemented by combining "receipt read time + message deletion", and timed destruct can also be added as a fallback for unread scenarios.
+Yes. In ZIM SDK 3.4.0 and later, you can set a burn-after-reading duration for a one-on-one conversation. The sender enables read receipts and the recipient reports the message as read after viewing it. Both participants' devices use the same expiration time for each message.
 
 </Accordion>
 <Accordion title="If the recipient never opens the conversation, will the timed-destruct message still disappear?" defaultOpen="false">
-Yes. The countdown starts when the message is sent and is independent of whether it has been read. Align this expectation with the product team in advance; for strict "destruct only after being read", choose the burn-after-reading combined implementation.
+Yes. Timed deletion starts when the message is sent. Use burn-after-reading alone if unread messages must remain available.
 
 </Accordion>
 <Accordion title="What is the minimum duration for timed destruct?" defaultOpen="false">
 60 seconds (the value is 0 or 60\~604800 seconds; 0 means canceling). Therefore, the shortest implementation of "disappears within tens of seconds after being sent" is 1 minute.
 
 </Accordion>
-<Accordion title="For burn-after-reading, can I unilaterally delete a message using the delete message API?" defaultOpen="false">
+<Accordion title="On earlier SDKs, is deleting the message on only one side sufficient?" defaultOpen="false">
 The impact of deleteMessages is limited to the current account (one-sided deletion). It cannot delete the records on the other party's devices, so it cannot serve as the sole destruct method; it must be combined with the two-end convention of "the recipient also deletes + isAlsoDeleteServerMessage".
 
 </Accordion>
 <Accordion title="Does this work in group chats?" defaultOpen="false">
-Timed destruct natively supports group chats (takes effect on all members; configurable by all members by default); burn-after-reading in group chats requires "destruct only after all members have read" (the sender's readTime only has a value after all members have read). "Destruct once any member has read" is inconsistent with the receipt mechanism and requires additional design on the business side. It is recommended to choose timed destruct for group chats.
+Built-in burn-after-reading is available only in one-on-one conversations. In group chats, use timed deletion. The countdown starts when the message is sent.
 
 </Accordion>
 <Accordion title="Does the message still exist on the server after destruct?" defaultOpen="false">

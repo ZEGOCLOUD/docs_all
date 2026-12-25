@@ -1,0 +1,145 @@
+# Message template parsing rules
+
+---
+
+Use [Send a template message](./send-template-message.mdx) to share a template across recipients. Supply separate values for each recipient's message and offline push notification. The server renders both using that recipient's values.
+
+For field descriptions, see [Template messages](./MessageBody%20Introduction.mdx#template-messages).
+
+## When the server renders a template
+
+| Field | Condition | Values for each recipient |
+| --- | --- | --- |
+| `MessageBody.Message` | The message contains `{{`. | `Items[].Params` |
+| `MessageBody.OfflinePush.Content` | The message supports offline push, `Enable` is 1, and the content contains `{{`. | `Items[].OfflinePushParams` |
+
+Supply each set of values as a JSON object. Omit it for fixed text or a template that reads no parameters. The server renders each field once. Delimiters inside parameter values do not trigger a second pass.
+
+The server renders eligible push content even when the recipient is online. The usual offline push rules determine whether the notification is delivered.
+
+### Delimiters
+
+| Scenario | Example | Result |
+| --- | --- | --- |
+| Opening `{{` without a matching `}}` | `Order {{.order_no` | Parsing fails. The top-level `Code` is `660400105`. No messages are sent, even if you omit the template parameters. |
+| No opening `{{` | `Order paid` | The server sends the text unchanged and ignores the corresponding template parameters. |
+| Output a literal `{{` | `{{"{{"}}` | The string constant outputs `{{`. The server does not parse the output again. |
+
+## Example request
+
+The message contains the full order number. The sender masks the order number in the offline push notification.
+
+```json
+{
+  "FromUserId": "notice_sender",
+  "MessageType": 1,
+  "Priority": 2,
+  "MessageBody": {
+    "Message": "Order {{.order_no}} paid",
+    "OfflinePush": {
+      "Enable": 1,
+      "Title": "Order notification",
+      "Content": "Update for order {{.display_no}}"
+    }
+  },
+  "Items": [
+    {
+      "ToUserId": "user_a",
+      "Params": {
+        "order_no": "A1001",
+        "user": {
+          "name": "Tom"
+        },
+        "status": 2,
+        "items": [
+          "A",
+          "B"
+        ]
+      },
+      "OfflinePushParams": {
+        "display_no": "****1001"
+      }
+    },
+    {
+      "ToUserId": "user_b",
+      "Params": {
+        "order_no": "B2002"
+      },
+      "OfflinePushParams": {
+        "display_no": "****2002"
+      }
+    }
+  ]
+}
+```
+
+| Recipient | Message | Offline push content |
+| --- | --- | --- |
+| `user_a` | Order A1001 paid | `Update for order ****1001` |
+| `user_b` | Order B2002 paid | `Update for order ****2002` |
+
+## Template syntax
+
+The examples use `user_a`'s `Params` from the [example request](#example-request).
+
+### Basic syntax
+
+| Rule-10% | Syntax or example-30% | Behavior-40% | Output-20% |
+| --- | --- | --- | --- |
+| Text and expressions | `Order paid`<br/>`Order {{.order_no}}` | Fixed text is unchanged. `{{.order_no}}` outputs the parameter value. | `Order paid`<br/>`Order A1001` |
+| Constants | `{{"A"}}`<br/>`{{'A'}}`<br/>`{{eq .status nil}}` | Templates support double-quoted strings, raw strings enclosed in backticks, booleans, integers, floating-point numbers, complex numbers, characters, and `nil`. Double-quoted strings support escapes such as `\n` and `\t`. A character outputs its code point. You can pass `nil` to a function, but `{{nil}}` and `{{if nil}}` fail at execution time. | `A`<br/>`65`<br/>`false` |
+| Fields and context | `{{.user.name}}`<br/>`{{with .user}}{{.name}} / {{$.order_no}}{{end}}` | `.` represents the current data. `$` initially points to the template's root data. Field names are case-sensitive. Access nested fields with `.user.name` or `$.user.name`. Use `index` for keys with special characters. | `Tom`<br/>`Tom / A1001` |
+| Comments and whitespace | `A{{/* comment */}}B`<br/>`Order {{- .order_no -}} paid` | Comments produce no output and cannot be nested. A minus sign inside a delimiter trims adjacent whitespace. Separate it from the expression with whitespace. `{{-3}}` outputs a negative number. | `AB`<br/>`OrderA1001paid` |
+| Literal delimiters | `{{"{{.order_no}}"}}`<br/>`{{"{{"}}`<br/>`{{"}}"}}` | Use a string constant to output a placeholder or a delimiter literally. | `{{.order_no}}`<br/>`{{`<br/>`}}` |
+
+### Control flow, variables, and nested templates
+
+| Rule-10% | Syntax or example-40% | Behavior-50% |
+| --- | --- | --- |
+| Branches | `if / else if / else / end`, `with / else with / else / end` | `if` tests a value. `with` also sets `.` to the value if it is nonempty. `false`, `0`, `null`, empty strings, empty arrays, and empty objects count as empty. |
+| Iteration and empty collections | `{{range .items}}[{{.}}]{{else}}Empty{{end}}` | `range` iterates over JSON arrays and objects. `.` is the current element. One variable receives the value. With two variables, the first receives the index or key and the second receives the value. Objects are traversed in key order. Integer literals are supported. For example, `{{range 3}}{{.}}{{end}}` outputs `012`. |
+| Loop control | `break`, `continue` | `break` exits the innermost loop. `continue` skips to its next iteration. |
+| Variables | `{{$n := .order_no}}`, `{{$n = "A2000"}}`, `{{$n}}` | Declare, reassign, and reference a variable, respectively. Its scope ends with the enclosing control block or, outside a block, the current template. |
+| Pipelines and grouping | `{{.order_no \| printf "[%s]"}}`, `{{printf "[%s]" (print .order_no)}}` | A pipeline passes each result as the last argument to the next function. Parentheses group expressions. Both examples output `[A1001]`. |
+| Nested templates | `{{define "label"}}{{.}}{{end}}`, `{{template "label" .order_no}}`, `{{block "label" .order_no}}{{.}}{{end}}` | Use `define` at the top level and `template` to invoke the template in the same field. `block` defines and invokes a template. Nested templates receive only explicitly passed data and do not inherit local variables. |
+
+### Built-in functions
+
+| Category | Functions | Behavior |
+| --- | --- | --- |
+| Logic | `and`, `or`, `not` | `and` and `or` short-circuit and return operands. `not` returns the negated boolean value. |
+| Comparison | `eq`, `ne`, `lt`, `le`, `gt`, `ge` | Test for equality, inequality, less than, less than or equal to, greater than, and greater than or equal to, respectively. `eq` can test against multiple alternatives. Compare compatible types, as in `{{eq .status 2.0}}`. |
+| Indexing and length | `index`, `slice`, `len` | Access keys or indexes, including consecutive indexes, extract part of an array or string, or get its length. `len` measures strings in bytes. |
+| Output | `print`, `printf`, `println` | Concatenate values, format output, or separate values with spaces and append a newline, respectively. |
+| Escaping | `html`, `js`, `urlquery` | Escape HTML, JavaScript, or URL query parameters, respectively. Templates do not automatically escape or serialize JSON. |
+| Function values | `call` | Invokes a function value. JSON parameters cannot supply function values, so ordinary requests do not use `call`. |
+
+<Note title="Note">
+- The API uses the standard Go `text/template` functions without custom functions. JSON parameters cannot supply Go methods, channels, or iterators.
+- Use built-in functions for comparisons and logic. Expressions such as `.a + .b` and `.a && .b` are unsupported.
+- For more information, see the [Go text/template documentation](https://pkg.go.dev/text/template).
+</Note>
+
+### Parameter types
+
+- You can output strings, numbers, and booleans directly. Pass identifiers such as order numbers as strings to preserve leading zeros and precision.
+- JSON numbers are `float64` values. Use `{{eq .status 2.0}}` for the number `2` and `{{eq .status "2"}}` for the string `"2"`. Output a number with `{{.status}}`. Formatting a JSON number with `%d` produces an error message in the output.
+- The strings `"false"` and `"0"` are nonempty. Printing an object directly produces Go's text representation. If the message type requires JSON, the rendered body must be valid JSON for that type.
+
+## Missing fields and null values
+
+- Accessing a missing key directly fails, even in `{{if .x}}`. Supply `{"x":""}` for an empty string. Unused keys are allowed. With `{"x":null}`, `{{.x}}` outputs `<no value>`.
+- With `{}`, `{{index . "x"}}` outputs `<no value>`. The expression `{{with index . "x"}}{{.}}{{else}}Unknown{{end}}` outputs `Unknown`. This fallback also applies to empty strings, zero, and `false`.
+
+## Error handling
+
+| Failure | API response |
+| --- | --- |
+| The per-minute message limit is exceeded. | `660400109`. Contact ZEGOCLOUD Technical Support to adjust the limit. |
+| Batch sending is disabled for the app. | The top-level `Code` is `660400106`. Contact ZEGOCLOUD Technical Support to enable batch sending for your `AppId`. |
+| `Items` contains more than 100 entries. | `660000011`. Split the request into batches of up to 100 entries. |
+| The server cannot parse the message template or the enabled offline push template. | The top-level `Code` is `660400105`. No messages are sent. Check the syntax of `MessageBody.Message` or `MessageBody.OfflinePush.Content`. |
+| The parameters for an active template are not a JSON object (for example, an array or explicit `null`), or template execution fails for a recipient. | The corresponding `ErrorList[].SubCode` is `660400105`. Check that recipient's `Params` or `OfflinePushParams`. If the offline push template fails, the server also skips the corresponding chat message. |
+| Rendering succeeds, but the message body has an invalid format or exceeds the size limit. | The API returns a validation error for that entry based on the message type. For example, an oversized message returns `660400001`. |
+
+If at least one message succeeds, the top-level `Code` is `0`. Inspect `ErrorList` for failures. If all entries fail during individual processing, `Code` is `660000001` and `ErrorList` contains each recipient's error.

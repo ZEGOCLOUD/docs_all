@@ -1,0 +1,244 @@
+# 按消息跳过服务端回调
+
+- - -
+
+## 功能简介
+
+服务端消息回调是指 ZIM 服务端在消息发送前或发送后向业务后台发起的请求。业务后台可通过[消息发送前回调](/zim-server/callbacks/message-not-sent-yet)审核消息内容或校验发送权限，通过[消息发送后回调](/zim-server/callbacks/message-sent)同步消息发送结果。
+
+ZIM 支持在发送或编辑单条消息时，分别指定是否跳过上述两类回调。该配置仅控制 ZIM 服务端向业务后台发起的请求，客户端仍需处理 SDK 返回的发送或编辑结果。
+
+<Note title="说明">
+
+ZIM SDK 自 3.4.0 版本起支持此功能。
+
+</Note>
+
+## 前提条件
+
+
+- 已在 [ZEGO 控制台](https://console.zego.im/) 配置相应的[回调地址](https://doc-zh.zego.im/console/service-configuration/im/call-callback-config)。
+- 客户端已完成 ZIM SDK 初始化和用户登录，详情请参考[收发消息](./Send%20and%20receive%20messages.mdx)。
+<Warning title="注意">
+此功能默认关闭，如需使用请联系 ZEGO 技术支持开通。
+</Warning>
+
+## 实现流程
+
+### 配置服务端回调
+
+发送消息时，使用 [ZIMMessageSendConfig](@-ZIMMessageSendConfig)，编辑消息时使用 [ZIMMessageEditConfig](@-ZIMMessageEditConfig)。两个字段的默认值均为 `false`。
+
+- `isDisableServerPreSendCallback`：是否跳过消息发送前回调。
+- `isDisableServerPostSendCallback`：是否跳过消息发送后回调。
+
+当业务后台已配置两类回调，且本次操作满足两类回调的触发条件时，字段取值与回调行为的对应关系如下。
+
+| 回调行为 | isDisableServerPreSendCallback | isDisableServerPostSendCallback |
+| --- | --- | --- |
+| 保留两类回调 | `false` | `false` |
+| 仅跳过发送前回调 | `true` | `false` |
+| 仅跳过发送后回调 | `false` | `true` |
+| 跳过两类回调 | `true` | `true` |
+
+<Warning title="注意">
+
+若业务后台通过发送前回调审核消息内容或校验发送权限，请保留该回调。跳过发送前回调后，业务后台无法通过该回调拦截本条消息。
+
+</Warning>
+
+### 发送消息时跳过服务端回调
+
+调用 [sendMessage](@sendMessage) 接口，传入配置好的 `ZIMMessageSendConfig` 对象。以下示例中的 `zim` 为已登录的 ZIM 实例。
+
+若业务后台需要在发送前审核消息内容，且无需在发送后重复保存消息，可仅跳过发送后回调。以下示例以发送单聊文本消息为例，`peerUserID` 为接收方的用户 ID。
+
+:::if{props.platform=undefined}
+`sendCallback` 为业务侧实现的 [ZIMMessageSentFullCallback](@-ZIMMessageSentFullCallback) 回调。请在 `onMessageSent` 中根据 `errorInfo.code` 更新发送状态。
+
+<CodeGroup>
+```java title="示例代码"
+ZIMMessageSendConfig config = new ZIMMessageSendConfig();
+config.isDisableServerPreSendCallback = false;
+config.isDisableServerPostSendCallback = true;
+
+ZIMTextMessage message = new ZIMTextMessage("会议室已预订");
+zim.sendMessage(message, peerUserID, ZIMConversationType.PEER, config, sendCallback);
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="iOS|mac"}
+`sendCallback` 为业务侧实现的 `ZIMMessageSentCallback`，用于处理发送结果。
+
+<CodeGroup>
+```objc title="示例代码"
+ZIMMessageSendConfig *config = [[ZIMMessageSendConfig alloc] init];
+config.isDisableServerPreSendCallback = NO;
+config.isDisableServerPostSendCallback = YES;
+
+ZIMTextMessage *message = [[ZIMTextMessage alloc] initWithMessage:@"会议室已预订"];
+[zim sendMessage:message
+    toConversationID:peerUserID
+    conversationType:ZIMConversationTypePeer
+              config:config
+        notification:nil
+            callback:sendCallback];
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="window"}
+示例使用 `zim` 命名空间。`sendCallback` 为业务侧实现的 `ZIMMessageSentCallback`。
+
+<CodeGroup>
+```cpp title="示例代码"
+ZIMMessageSendConfig config;
+config.isDisableServerPreSendCallback = false;
+config.isDisableServerPostSendCallback = true;
+
+auto message = std::make_shared<ZIMTextMessage>("会议室已预订");
+zim->sendMessage(message, peerUserID, ZIMConversationType::ZIM_CONVERSATION_TYPE_PEER,
+                 config, nullptr, sendCallback);
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="Flutter"}
+在异步方法中调用 `sendMessage`，通过返回的 `Future` 获取发送结果。
+
+<CodeGroup>
+```dart title="示例代码"
+final config = ZIMMessageSendConfig(
+  isDisableServerPreSendCallback: false,
+  isDisableServerPostSendCallback: true,
+);
+final message = ZIMTextMessage(message: '会议室已预订');
+await zim.sendMessage(message, peerUserID, ZIMConversationType.peer, config);
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="Web|MiniProgram|RN|HarmonyOS|uniapp|UTS"}
+`message` 是待发送的文本消息，`config` 是为本条消息单独创建的发送配置，`notification` 是业务侧实现的发送通知对象。
+
+<CodeGroup>
+```typescript title="示例代码"
+async function sendSkippingPostCallback(zim: ZIM, peerUserID: string,
+    message: ZIMMessage, config: ZIMMessageSendConfig,
+    notification: ZIMMessageSendNotification): Promise<ZIMMessageSentResult> {
+  config.isDisableServerPreSendCallback = false;
+  config.isDisableServerPostSendCallback = true;
+  return await zim.sendMessage(message, peerUserID, ZIMConversationType.Peer, config, notification);
+}
+```
+</CodeGroup>
+:::
+
+### 编辑消息时跳过服务端回调
+
+调用 [editMessage](@editMessage) 接口，传入待编辑的消息和配置好的 `ZIMMessageEditConfig` 对象。
+
+:::if{props.platform="undefined|iOS|mac|window|Flutter|Web|MiniProgram|RN|uniapp|UTS"}
+支持编辑的消息类型及回调说明请参考[编辑消息](./Edit%20messages.mdx)。
+:::
+
+以下以修改已发送的文本消息为例，本次编辑仅跳过发送后回调。
+
+:::if{props.platform=undefined}
+`originalMessage` 为已发送的 `ZIMTextMessage` 对象，`editCallback` 为业务侧实现的 `ZIMMessageSentFullCallback`。
+
+<CodeGroup>
+```java title="示例代码"
+originalMessage.message = "会议室已改为 302";
+ZIMMessageEditConfig editConfig = new ZIMMessageEditConfig();
+editConfig.isDisableServerPreSendCallback = false;
+editConfig.isDisableServerPostSendCallback = true;
+zim.editMessage(originalMessage, editConfig, editCallback);
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="iOS|mac"}
+`originalMessage` 为已发送的 `ZIMTextMessage` 对象，`editCallback` 为业务侧实现的 `ZIMMessageEditedCallback`。
+
+<CodeGroup>
+```objc title="示例代码"
+originalMessage.message = @"会议室已改为 302";
+ZIMMessageEditConfig *editConfig = [[ZIMMessageEditConfig alloc] init];
+editConfig.isDisableServerPreSendCallback = NO;
+editConfig.isDisableServerPostSendCallback = YES;
+[zim editMessage:originalMessage config:editConfig notification:nil callback:editCallback];
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="window"}
+`originalMessage` 为已发送的文本消息，类型为 `std::shared_ptr<ZIMTextMessage>`。`editCallback` 为业务侧实现的 `ZIMMessageEditedCallback`。
+
+<CodeGroup>
+```cpp title="示例代码"
+originalMessage->message = "会议室已改为 302";
+ZIMMessageEditConfig editConfig;
+editConfig.isDisableServerPreSendCallback = false;
+editConfig.isDisableServerPostSendCallback = true;
+zim->editMessage(originalMessage, editConfig, nullptr, editCallback);
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="Flutter"}
+`originalMessage` 为已发送的 `ZIMTextMessage` 对象。在异步方法中调用 `editMessage`。
+
+<CodeGroup>
+```dart title="示例代码"
+originalMessage.message = '会议室已改为 302';
+final editConfig = ZIMMessageEditConfig(
+  isDisableServerPreSendCallback: false,
+  isDisableServerPostSendCallback: true,
+);
+await zim.editMessage(originalMessage, editConfig, null);
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="Web|MiniProgram|RN|HarmonyOS|uniapp|UTS"}
+请先将原文本消息的 `message` 字段修改为“会议室已改为 302”，再将该对象作为 `originalMessage` 传入。`notification` 为业务侧实现的通知对象。
+
+<CodeGroup>
+```typescript title="示例代码"
+async function editSkippingPostCallback(zim: ZIM, originalMessage: ZIMMessage,
+    notification: ZIMMessageSendNotification): Promise<ZIMMessageEditedResult> {
+  const editConfig: ZIMMessageEditConfig = {
+    isDisableServerPreSendCallback: false,
+    isDisableServerPostSendCallback: true
+  };
+  return await zim.editMessage(originalMessage, editConfig, notification);
+}
+```
+</CodeGroup>
+:::
+
+## 验证接入结果
+
+### 发送消息
+
+使用可通过发送前审核的文本消息，依次执行以下操作。
+
+| 操作 | 预期结果 |
+| --- | --- |
+| 将两个字段均设置为 `false`，发送消息 | 业务后台收到发送前和发送后回调 |
+| 仅将 `isDisableServerPostSendCallback` 修改为 `true`，发送另一条消息 | 接收方收到消息，业务后台仅收到发送前回调 |
+| 新建发送配置对象，将两个字段均设置为 `false`，再次发送消息 | 业务后台再次收到发送前和发送后回调 |
+
+**注意事项：**
+
+- 若首次发送时未收到预期回调，请检查回调地址和消息类型。
+- 若第二次发送时业务后台仍收到发送后回调，请确认当前应用已开通此功能，并检查传入 `sendMessage` 接口的 `isDisableServerPostSendCallback` 是否为 `true`。
+
+### 编辑消息
+
+1. 将 `ZIMMessageEditConfig` 中的两个字段均设置为 `false`，修改一条已发送的文本消息。编辑成功后，记录业务后台收到的回调。
+2. 仅将 `isDisableServerPostSendCallback` 修改为 `true`，再次编辑该消息。编辑成功后，根据消息 ID 和操作时间对比两次编辑的回调记录。
+
+若首次编辑时业务后台未收到发送后回调，则无法通过上述操作判断跳过发送后回调的配置是否生效。

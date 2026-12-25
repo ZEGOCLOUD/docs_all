@@ -130,6 +130,60 @@ ZIM 服务端支持开发者通过服务端 API 向会话发送不同类型的�
 }
 ```
 
+## 模版消息
+
+### MessageBody 结构
+| 参数-15% | 类型-10% | 是否必选-10% | 描述 |
+|------|------|----------|------|
+| Message | String | 是 | 消息正文，不可为空。含 `{{` 时，使用当前接收人的 `Items[].Params` 渲染。 |
+| OfflinePush | Object | 否 | 离线推送配置。除 `OfflinePush.Content` 略有差异外，其他字段请参考 [OfflinePush 说明](#offlinepush-parameters)。<Warning title="注意">导入消息时，此参数无意义。</Warning>|
+| └Content | String | 否 | 离线推送正文。消息支持并已启用离线推送，且正文含 `{{` 时，使用当前接收人的 `Items[].OfflinePushParams` 渲染。 |
+
+调用[发送模板消息](/zim-server/messaging/send-template-message)接口时，服务端分别解析消息正文和离线推送正文。具体规则请参考[消息模板解析规则](/zim-server/messaging/template-parse-rules#分隔符的处理规则)。
+
+- 正文含起始分隔符 `{{`，但缺少对应的结束分隔符 `}}` 时，模板解析失败，接口返回错误码 `660400105`。
+- 正文不含 `{{` 时，服务端按普通文本原样发送，不进行模板替换。
+- 如需在正文中原样显示 `{{`，建议使用 `{{"{{"}}`。
+
+### MessageBody 示例
+
+以下示例使用 `{{.order_no}}` 标记订单号的替换位置。服务端分别从各接收人的 `Params` 和 `OfflinePushParams` 中读取 `order_no`，生成消息正文和离线推送正文。
+
+> 以下的示例省略了与模板无关的请求字段
+
+```json
+{
+  "MessageBody": {
+    "Message": "您的订单 {{.order_no}} 已支付",
+    "OfflinePush": {
+      "Enable": 1,
+      "Content": "订单 {{.order_no}} 支付成功"
+    }
+  },
+  // ... 
+  "Items": [
+    {
+      "ToUserId": "user_a",
+      "Params": {"order_no": "A1001"},
+      "OfflinePushParams": {"order_no": "A1001"}
+    },
+    {
+      "ToUserId": "user_b",
+      "Params": {"order_no": "B2002"},
+      "OfflinePushParams": {"order_no": "B2002"}
+    }
+  ]
+}
+```
+最终渲染的消息正文参考：
+
+| 接收人 | 消息正文 | 离线推送正文 |
+|--------|----------|--------------------|
+| user_a | 您的订单 A1001 已支付 | 订单 A1001 支付成功 |
+| user_b | 您的订单 B2002 已支付 | 订单 B2002 支付成功 |
+
+
+
 ## 信令消息
 
 ### MessageBody 结构

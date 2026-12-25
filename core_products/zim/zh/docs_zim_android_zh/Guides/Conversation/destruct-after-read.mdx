@@ -1,0 +1,546 @@
+# 设置单聊会话消息阅后即焚
+
+- - -
+
+## 功能简介
+
+阅后即焚时长按单聊会话设置。设置成功后，该配置对会话双方同时生效。双方在该会话中发送的附带回执的消息均使用会话设置的时长，无需为每条消息单独设置。
+
+每条消息独立计时。接收方成功上报某条消息已读后，该消息开始倒计时，达到会话设置的时长后自动销毁。未读消息不开始计时。收发双方的各台设备以同一条消息的销毁时间计算剩余时长。
+
+:::if{props.platform="undefined|iOS|mac|window|Flutter|Web|MiniProgram|RN"}
+<Note title="说明">
+- ZIM SDK 自 3.4.0 版本起支持此功能。
+- 如需从消息发送时开始计时，请参考[设置会话消息定时销毁](./Message%20destruct.mdx)。
+
+</Note>
+:::
+
+:::if{props.platform="HarmonyOS|UTS"}
+<Note title="说明">
+ZIM SDK 自 3.4.0 版本起支持此功能。
+</Note>
+:::
+
+## 前提条件
+
+- 收发双方均已完成 ZIM SDK 初始化和用户登录，详情请参考[收发消息](../Messaging/Send%20and%20receive%20messages.mdx)。
+- 发送的消息支持回执，详情请参考[消息回执](../Messaging/Read%20receipts.mdx)。
+
+## 实现流程
+
+### 设置单聊会话的阅后即焚时长
+
+:::if{props.platform="undefined|iOS|mac|window|Flutter|Web|MiniProgram|RN"}
+调用 [setConversationMessageDestructAfterReadDuration](@setConversationMessageDestructAfterReadDuration) 设置单聊会话的阅后即焚时长。
+:::
+
+:::if{props.platform="HarmonyOS|uniapp|UTS"}
+调用 `setConversationMessageDestructAfterReadDuration` 设置单聊会话的阅后即焚时长。
+:::
+
+该接口仅支持单聊，设置成功后对会话双方生效。`duration` 的单位为秒，取值范围为 30～604800（最长 7 天），传入 `0` 可关闭阅后即焚。
+
+以下示例中，用户 A 将与用户 B 的单聊设置为已读后 60 秒销毁。`zim` 为已登录的 ZIM 实例，`peerUserID` 为用户 B 的用户 ID。设置成功后，调用下一节中的 `sendReceiptMessage` 发送消息。
+
+:::if{props.platform="undefined|iOS|mac|window"}
+`sendCallback` 为业务侧实现的消息发送回调。
+:::
+
+:::if{props.platform="Web|RN|MiniProgram|HarmonyOS|uniapp|UTS"}
+请为本次发送准备好待发送的消息 `message`、发送配置 `config` 和发送通知 `notification`。
+:::
+
+:::if{props.platform=undefined}
+<CodeGroup>
+```java title="示例代码"
+private void setDurationAndSend(ZIM zim, String peerUserID,
+        ZIMMessageSentFullCallback sendCallback) {
+    int duration = 60;
+    zim.setConversationMessageDestructAfterReadDuration(
+        duration, peerUserID, ZIMConversationType.PEER,
+        new ZIMConversationMessageDestructAfterReadDurationSetCallback() {
+            @Override
+            public void onConversationMessageDestructAfterReadDurationSet(
+                    String conversationID, ZIMConversationType conversationType,
+                    ZIMError errorInfo) {
+                if (errorInfo.code != ZIMErrorCode.SUCCESS) {
+                    // 提示用户设置失败，本次不发送消息。
+                    return;
+                }
+                sendReceiptMessage(zim, conversationID, sendCallback);
+            }
+        });
+}
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="iOS|mac"}
+<CodeGroup>
+```objc title="示例代码"
+__weak ZIM *weakZIM = zim;
+[zim setConversationMessageDestructAfterReadDuration:60
+                                     conversationID:peerUserID
+                                   conversationType:ZIMConversationTypePeer
+                                           callback:^(NSString *conversationID,
+                                                      ZIMConversationType type,
+                                                      ZIMError *errorInfo) {
+    if (errorInfo.code != ZIMErrorCodeSuccess) {
+        // 提示用户设置失败，本次不发送消息。
+        return;
+    }
+    ZIM *activeZIM = weakZIM;
+    if (activeZIM) {
+        [self sendReceiptMessage:activeZIM peerUserID:conversationID callback:sendCallback];
+    }
+}];
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="window"}
+示例使用 `zim` 命名空间。请先声明下一节中的 `sendReceiptMessage` 函数。
+
+<CodeGroup>
+```cpp title="示例代码"
+zim->setConversationMessageDestructAfterReadDuration(
+    60, peerUserID, ZIMConversationType::ZIM_CONVERSATION_TYPE_PEER,
+    [zim, sendCallback](const std::string &conversationID, ZIMConversationType type,
+                        const ZIMError &errorInfo) {
+        if (errorInfo.code != ZIMErrorCode::ZIM_ERROR_CODE_SUCCESS) {
+            // 提示用户设置失败，本次不发送消息。
+            return;
+        }
+        sendReceiptMessage(zim, conversationID, sendCallback);
+    });
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="Flutter"}
+<CodeGroup>
+```dart title="示例代码"
+Future<void> setDurationAndSend(ZIM zim, String peerUserID) async {
+  try {
+    await zim.setConversationMessageDestructAfterReadDuration(
+      duration: 60,
+      conversationID: peerUserID,
+      conversationType: ZIMConversationType.peer,
+    );
+  } catch (error) {
+    // 提示用户设置失败，本次不发送消息。
+    return;
+  }
+  await sendReceiptMessage(zim, peerUserID);
+}
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="Web|RN|MiniProgram|HarmonyOS|uniapp|UTS"}
+<CodeGroup>
+```typescript title="示例代码"
+async function setDurationAndSend(zim: ZIM, peerUserID: string,
+    message: ZIMMessage, config: ZIMMessageSendConfig,
+    notification: ZIMMessageSendNotification): Promise<void> {
+  try {
+    await zim.setConversationMessageDestructAfterReadDuration(
+      60, peerUserID, ZIMConversationType.Peer
+    );
+  } catch (error) {
+    // 提示用户设置失败，本次不发送消息。
+    return;
+  }
+  await sendReceiptMessage(zim, peerUserID, message, config, notification);
+}
+```
+</CodeGroup>
+:::
+
+### 发送附带回执的消息
+
+在上一节调用的 `sendReceiptMessage` 中，将 `ZIMMessageSendConfig` 的 `hasReceipt` 设为 `true`，再调用 `sendMessage` 发送带回执的消息。后续发送消息时，无需重复设置会话的阅后即焚时长。
+
+:::if{props.platform=undefined}
+以下示例通过 [sendMessage](@sendMessage) 发送单聊文本消息。
+
+<CodeGroup>
+```java title="示例代码"
+private void sendReceiptMessage(ZIM zim, String peerUserID,
+        ZIMMessageSentFullCallback sendCallback) {
+    ZIMMessageSendConfig config = new ZIMMessageSendConfig();
+    config.hasReceipt = true;
+    ZIMTextMessage message = new ZIMTextMessage("请核对本次预约信息");
+    zim.sendMessage(message, peerUserID, ZIMConversationType.PEER, config, sendCallback);
+}
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="iOS|mac"}
+<CodeGroup>
+```objc title="示例代码"
+- (void)sendReceiptMessage:(ZIM *)zim
+                peerUserID:(NSString *)peerUserID
+                  callback:(ZIMMessageSentCallback)sendCallback {
+    ZIMMessageSendConfig *config = [[ZIMMessageSendConfig alloc] init];
+    config.hasReceipt = YES;
+    ZIMTextMessage *message = [[ZIMTextMessage alloc] initWithMessage:@"请核对本次预约信息"];
+    [zim sendMessage:message
+      toConversationID:peerUserID
+      conversationType:ZIMConversationTypePeer
+                config:config
+          notification:nil
+              callback:sendCallback];
+}
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="window"}
+<CodeGroup>
+```cpp title="示例代码"
+void sendReceiptMessage(ZIM *zim, const std::string &peerUserID,
+                        ZIMMessageSentCallback sendCallback) {
+    ZIMMessageSendConfig config;
+    config.hasReceipt = true;
+    auto message = std::make_shared<ZIMTextMessage>("请核对本次预约信息");
+    zim->sendMessage(message, peerUserID, ZIMConversationType::ZIM_CONVERSATION_TYPE_PEER,
+                     config, nullptr, sendCallback);
+}
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="Flutter"}
+<CodeGroup>
+```dart title="示例代码"
+Future<void> sendReceiptMessage(ZIM zim, String peerUserID) async {
+  final config = ZIMMessageSendConfig(hasReceipt: true);
+  final message = ZIMTextMessage(message: '请核对本次预约信息');
+  await zim.sendMessage(message, peerUserID, ZIMConversationType.peer, config);
+}
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="Web|RN|MiniProgram|HarmonyOS|uniapp|UTS"}
+<CodeGroup>
+```typescript title="示例代码"
+async function sendReceiptMessage(zim: ZIM, peerUserID: string,
+    message: ZIMMessage, config: ZIMMessageSendConfig,
+    notification: ZIMMessageSendNotification): Promise<void> {
+  config.hasReceipt = true;
+  await zim.sendMessage(message, peerUserID, ZIMConversationType.Peer, config, notification);
+}
+```
+</CodeGroup>
+:::
+
+### 上报消息已读
+
+用户 B 的客户端应在消息内容实际展示给用户后，再调用 `sendMessageReceiptsRead`。如果收到消息就上报已读，用户可能还没看到消息，倒计时就已开始。
+
+以下示例中，`receivedMessage` 是用户 B 收到并已阅读的消息，`senderUserID` 是用户 A 的用户 ID。
+
+:::if{props.platform=undefined}
+调用 [sendMessageReceiptsRead](@sendMessageReceiptsRead) 时，将已阅读的消息放入消息列表。
+
+<CodeGroup>
+```java title="示例代码"
+ArrayList<ZIMMessage> messages = new ArrayList<>();
+messages.add(receivedMessage);
+zim.sendMessageReceiptsRead(messages, senderUserID, ZIMConversationType.PEER,
+    new ZIMMessageReceiptsReadSentCallback() {
+        @Override
+        public void onMessageReceiptsReadSent(String conversationID,
+                ZIMConversationType conversationType, ArrayList<Long> errorMessageIDs,
+                ZIMError errorInfo) {
+            if (errorInfo.code != ZIMErrorCode.SUCCESS ||
+                    (errorMessageIDs != null && !errorMessageIDs.isEmpty())) {
+                // 本次仅上报一条消息。失败时保留待上报状态，稍后重试。
+                return;
+            }
+            // 已读上报成功，使用 SDK 返回的销毁时间更新界面。
+        }
+    });
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="iOS|mac"}
+<CodeGroup>
+```objc title="示例代码"
+[zim sendMessageReceiptsRead:@[receivedMessage]
+              conversationID:senderUserID
+            conversationType:ZIMConversationTypePeer
+                    callback:^(NSString *conversationID, ZIMConversationType type,
+                               NSArray<NSNumber *> *errorMessageIDs, ZIMError *errorInfo) {
+    if (errorInfo.code != ZIMErrorCodeSuccess || errorMessageIDs.count > 0) {
+        // 保留待上报状态，稍后重试。
+        return;
+    }
+    // 已读上报成功。
+}];
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="window"}
+<CodeGroup>
+```cpp title="示例代码"
+zim->sendMessageReceiptsRead(
+    {receivedMessage}, senderUserID, ZIMConversationType::ZIM_CONVERSATION_TYPE_PEER,
+    [](const std::string &conversationID, ZIMConversationType type,
+       const std::vector<long long> &errorMessageIDs, const ZIMError &errorInfo) {
+        if (errorInfo.code != ZIMErrorCode::ZIM_ERROR_CODE_SUCCESS || !errorMessageIDs.empty()) {
+            // 保留待上报状态，稍后重试。
+            return;
+        }
+        // 已读上报成功。
+    });
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="Flutter"}
+<CodeGroup>
+```dart title="示例代码"
+Future<bool> reportRead(ZIM zim, ZIMMessage receivedMessage, String senderUserID) async {
+  try {
+    final result = await zim.sendMessageReceiptsRead(
+      [receivedMessage], senderUserID, ZIMConversationType.peer,
+    );
+    return result.errorMessageIDs.isEmpty;
+  } catch (error) {
+    return false;
+  }
+}
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="Web|RN|MiniProgram|HarmonyOS|uniapp|UTS"}
+<CodeGroup>
+```typescript title="示例代码"
+async function reportRead(zim: ZIM, receivedMessage: ZIMMessage,
+    senderUserID: string): Promise<boolean> {
+  try {
+    const result = await zim.sendMessageReceiptsRead(
+      [receivedMessage], senderUserID, ZIMConversationType.Peer
+    );
+    return result.errorMessageIDs.length === 0;
+  } catch (error) {
+    return false;
+  }
+}
+```
+</CodeGroup>
+:::
+
+本例每次只上报一条消息。接口调用失败或 `errorMessageIDs` 非空时，请保留该消息的待上报状态，稍后重试。更多回执状态和接口说明请参考[消息回执](../Messaging/Read%20receipts.mdx)。
+
+### 计算消息剩余时长
+
+从 SDK 返回的最新消息对象 `message` 中获取销毁时间戳 `destructTime`，单位为毫秒。若没有销毁时间或其值为 `0`，暂不显示倒计时。若消息同时适用定时销毁和阅后即焚，SDK 返回两个销毁时间中较早的一个。
+
+:::if{props.platform=undefined}
+调用 [ZIMMessage](@-ZIMMessage) 的 `getDestructTime()` 读取销毁时间。以下示例通过 [callExperimentalAPI](@callExperimentalAPI) 获取 SDK 当前时间戳，计算这条消息还剩多少秒。示例中的 `updateCountdown` 由业务侧实现，用于刷新消息的剩余秒数，归零时停止计时。各端应使用同一个销毁时间，避免在收到回调时重新计时。
+:::
+
+:::if{props.platform="iOS|mac|window|Flutter|Web|RN|MiniProgram|HarmonyOS|uniapp|UTS"}
+以下示例中，`sdkTimestamp` 为业务侧提供的、与服务端时间同步的当前毫秒时间戳。用销毁时间减去当前时间，将剩余毫秒数向上取整为秒。各端应按同一截止时间计算，避免从收到回调时重新计时。
+:::
+
+:::if{props.platform=undefined}
+<CodeGroup>
+```java title="示例代码"
+long destructTime = message.getDestructTime();
+if (destructTime > 0) {
+    zim.callExperimentalAPI("{\"method\":\"getSDKTimestamp\"}",
+        new ZIMExperimentalAPICalledCallback() {
+            @Override
+            public void onExperimentalAPICalled(String result, ZIMError errorInfo) {
+                if (errorInfo.code != ZIMErrorCode.SUCCESS || result == null) {
+                    return;
+                }
+                try {
+                    long sdkTimestamp = new org.json.JSONObject(result).getLong("timestamp");
+                    long remainingMs = Math.max(0L, destructTime - sdkTimestamp);
+                    long remainingSeconds = (remainingMs + 999L) / 1000L;
+                    // 将剩余秒数传给业务侧的倒计时组件。
+                    updateCountdown(message, remainingSeconds);
+                } catch (org.json.JSONException e) {
+                    // 未获取到有效的 SDK 时间戳，暂不展示倒计时。
+                }
+            }
+        });
+}
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="iOS|mac"}
+<CodeGroup>
+```objc title="示例代码"
+long long destructTime = message.destructTime;
+if (destructTime > 0) {
+    long long remainingMs = MAX(0LL, destructTime - sdkTimestamp);
+    long long remainingSeconds = (remainingMs + 999) / 1000;
+    // 用 remainingSeconds 更新这条消息的倒计时。
+}
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="window"}
+<CodeGroup>
+```cpp title="示例代码"
+const long long destructTime = message->getDestructTime();
+if (destructTime > 0) {
+    const long long remainingMs = destructTime > sdkTimestamp ? destructTime - sdkTimestamp : 0;
+    const long long remainingSeconds = (remainingMs + 999) / 1000;
+    // 用 remainingSeconds 更新这条消息的倒计时。
+}
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="Flutter"}
+<CodeGroup>
+```dart title="示例代码"
+final destructTime = message.destructTime;
+if (destructTime > 0) {
+  final remainingMs = destructTime > sdkTimestamp ? destructTime - sdkTimestamp : 0;
+  final remainingSeconds = (remainingMs + 999) ~/ 1000;
+  // 用 remainingSeconds 更新这条消息的倒计时。
+}
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="Web|RN|MiniProgram|HarmonyOS|uniapp|UTS"}
+<CodeGroup>
+```typescript title="示例代码"
+const destructTime = message.destructTime ?? 0;
+if (destructTime > 0) {
+  const remainingMs = Math.max(0, destructTime - sdkTimestamp);
+  const remainingSeconds = Math.ceil(remainingMs / 1000);
+  // 用 remainingSeconds 更新这条消息的倒计时。
+}
+```
+</CodeGroup>
+:::
+
+### 处理消息删除通知
+
+收到阅后即焚对应的删除通知后，刷新对应会话的消息列表，停止已删除消息的倒计时，无需再次调用 `deleteMessages`。
+
+:::if{props.platform=undefined}
+在已有的 `ZIMEventHandler` 中处理 [onMessageDeleted](@onMessageDeleted)。
+
+<CodeGroup>
+```java title="示例代码"
+@Override
+public void onMessageDeleted(ZIM zim, ZIMMessageDeletedInfo info) {
+    if (info.messageDeleteType == ZIMMessageDeleteType.MESSAGES_DESTRUCTED_AFTER_READ) {
+        // 刷新 info.conversationID 对应的消息列表并取消已删除消息的倒计时。
+        return;
+    }
+    // 保留对其他删除类型的处理。
+}
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="iOS|mac"}
+<CodeGroup>
+```objc title="示例代码"
+- (void)zim:(ZIM *)zim messageDeleted:(ZIMMessageDeletedInfo *)info {
+    if (info.messageDeleteType == ZIMMessageDeleteTypeMessagesDestructedAfterRead) {
+        // 刷新 info.conversationID 对应的消息列表并取消已删除消息的倒计时。
+        return;
+    }
+    // 保留对其他删除类型的处理。
+}
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="window"}
+<CodeGroup>
+```cpp title="示例代码"
+void onMessageDeleted(ZIM *zim, const ZIMMessageDeletedInfo &info) override {
+    if (info.messageDeleteType ==
+        ZIMMessageDeleteType::ZIM_MESSAGE_DELETE_TYPE_MESSAGES_DESTRUCTED_AFTER_READ) {
+        // 刷新 info.conversationID 对应的消息列表并取消已删除消息的倒计时。
+        return;
+    }
+    // 保留对其他删除类型的处理。
+}
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="Flutter"}
+<CodeGroup>
+```dart title="示例代码"
+ZIMEventHandler.onMessageDeleted = (ZIM zim, ZIMMessageDeletedInfo info) {
+  if (info.messageDeleteType == ZIMMessageDeleteType.messagesDestructedAfterRead) {
+    // 刷新 info.conversationID 对应的消息列表并取消已删除消息的倒计时。
+    return;
+  }
+  // 保留对其他删除类型的处理。
+};
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="Web|RN|MiniProgram|HarmonyOS|uniapp"}
+<CodeGroup>
+```typescript title="示例代码"
+zim.on('messageDeleted', (zim: ZIM, info: ZIMMessageDeletedEventResult) => {
+  if (info.messageDeleteType === ZIMMessageDeleteType.MessagesDestructedAfterRead) {
+    // 刷新 info.conversationID 对应的消息列表并取消已删除消息的倒计时。
+    return;
+  }
+  // 保留对其他删除类型的处理。
+});
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="UTS"}
+<CodeGroup>
+```typescript title="UTS 插件"
+zim.onMessageDeleted((info) => {
+  if (info.messageDeleteType === ZIMMessageDeleteType.MessagesDestructedAfterRead) {
+    // 刷新 info.conversationID 对应的消息列表并取消已删除消息的倒计时。
+    return;
+  }
+  // 保留对其他删除类型的处理。
+});
+```
+```typescript title="原生插件"
+zim.on('messageDeleted', (zim: ZIM, info: ZIMMessageDeletedEventResult) => {
+  if (info.messageDeleteType === ZIMMessageDeleteType.MessagesDestructedAfterRead) {
+    // 刷新 info.conversationID 对应的消息列表并取消已删除消息的倒计时。
+    return;
+  }
+  // 保留对其他删除类型的处理。
+});
+```
+</CodeGroup>
+:::
+
+## 验证接入结果
+
+以下以用户 A 向用户 B 发送单聊文本消息为例。用户 B 同时登录手机和电脑，测试会话仅开启阅后即焚。
+
+| 操作 | 预期结果 |
+| --- | --- |
+| 用户 A 发送一条附带回执的消息，用户 B 保持未读 | 消息未开始倒计时 |
+| 用户 B 在手机上阅读消息并成功上报已读 | 收发双方按同一销毁时间显示倒计时 |
+| 消息销毁前，用户 B 在电脑上查看该消息 | 电脑显示剩余时长，消息销毁时间不变 |
+| 到达消息销毁时间 | 收发双方的在线设备均移除该消息，其他消息不受影响 |

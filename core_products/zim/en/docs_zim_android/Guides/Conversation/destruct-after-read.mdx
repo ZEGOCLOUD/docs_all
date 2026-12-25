@@ -1,0 +1,508 @@
+# Set burn-after-reading for a one-on-one conversation
+
+---
+
+## Overview
+
+Set the burn-after-reading duration once per one-on-one conversation. The setting applies to both participants and covers all messages sent with read receipts in that conversation.
+
+Each message has its own countdown. It starts when the recipient successfully reports the message as read. The message is automatically deleted when the countdown ends. Unread messages do not start a countdown. All devices of both participants calculate the remaining time from the same expiration timestamp for each message.
+
+<Note title="Note">
+- This feature is available in ZIM SDK 3.4.0 and later.
+- To start the countdown when a message is sent, see [Set a timer for messages](./Message%20destruct.mdx).
+</Note>
+
+## Prerequisites
+
+- Both participants have [initialized the ZIM SDK and logged in](../Messaging/Send%20and%20receive%20messages.mdx).
+- The message type supports [read receipts](../Messaging/Read%20receipts.mdx).
+
+## Implementation
+
+### Set the burn-after-reading duration for a one-on-one conversation
+
+Call [setConversationMessageDestructAfterReadDuration](@setConversationMessageDestructAfterReadDuration) to set the burn-after-reading duration. This API supports only one-on-one conversations. After a successful call, the setting applies to both participants.
+
+Set `duration` to a value from 30 to 604,800 seconds (7 days). Set it to `0` to disable burn-after-reading.
+
+In this example, user A sets a 60-second timer for the conversation with user B. `zim` is the signed-in instance and `peerUserID` is B's user ID. Call `sendReceiptMessage` only after the setting takes effect.
+
+:::if{props.platform="undefined|iOS|mac|window"}
+Implement `sendCallback` to handle the send result.
+:::
+
+:::if{props.platform="window"}
+The C++ examples use the `zim` namespace. Declare `sendReceiptMessage` before calling it.
+:::
+
+:::if{props.platform="Web|RN"}
+Prepare the message, its send configuration, and the notification handler before calling the helper.
+:::
+
+:::if{props.platform=undefined}
+<CodeGroup>
+```java title="Example"
+private void setDurationAndSend(ZIM zim, String peerUserID,
+        ZIMMessageSentFullCallback sendCallback) {
+    int duration = 60;
+    zim.setConversationMessageDestructAfterReadDuration(
+        duration, peerUserID, ZIMConversationType.PEER,
+        new ZIMConversationMessageDestructAfterReadDurationSetCallback() {
+            @Override
+            public void onConversationMessageDestructAfterReadDurationSet(
+                    String conversationID, ZIMConversationType conversationType,
+                    ZIMError errorInfo) {
+                if (errorInfo.code != ZIMErrorCode.SUCCESS) {
+                    // Report the error and skip this send.
+                    return;
+                }
+                sendReceiptMessage(zim, conversationID, sendCallback);
+            }
+        });
+}
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="iOS|mac"}
+<CodeGroup>
+```objc title="Example"
+__weak ZIM *weakZIM = zim;
+[zim setConversationMessageDestructAfterReadDuration:60
+                                     conversationID:peerUserID
+                                   conversationType:ZIMConversationTypePeer
+                                           callback:^(NSString *conversationID,
+                                                      ZIMConversationType type,
+                                                      ZIMError *errorInfo) {
+    if (errorInfo.code != ZIMErrorCodeSuccess) {
+        // Report the error and skip this send.
+        return;
+    }
+    ZIM *activeZIM = weakZIM;
+    if (activeZIM) {
+        [self sendReceiptMessage:activeZIM peerUserID:conversationID callback:sendCallback];
+    }
+}];
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="window"}
+<CodeGroup>
+```cpp title="Example"
+zim->setConversationMessageDestructAfterReadDuration(
+    60, peerUserID, ZIMConversationType::ZIM_CONVERSATION_TYPE_PEER,
+    [zim, sendCallback](const std::string &conversationID, ZIMConversationType type,
+                        const ZIMError &errorInfo) {
+        if (errorInfo.code != ZIMErrorCode::ZIM_ERROR_CODE_SUCCESS) {
+            // Report the error and skip this send.
+            return;
+        }
+        sendReceiptMessage(zim, conversationID, sendCallback);
+    });
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="Flutter"}
+<CodeGroup>
+```dart title="Example"
+Future<void> setDurationAndSend(ZIM zim, String peerUserID) async {
+  try {
+    await zim.setConversationMessageDestructAfterReadDuration(
+      duration: 60,
+      conversationID: peerUserID,
+      conversationType: ZIMConversationType.peer,
+    );
+  } catch (error) {
+    // Report the error and skip this send.
+    return;
+  }
+  await sendReceiptMessage(zim, peerUserID);
+}
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="Web|RN"}
+<CodeGroup>
+```typescript title="Example"
+async function setDurationAndSend(zim: ZIM, peerUserID: string,
+    message: ZIMMessage, config: ZIMMessageSendConfig,
+    notification: ZIMMessageSendNotification): Promise<void> {
+  try {
+    await zim.setConversationMessageDestructAfterReadDuration(
+      60, peerUserID, ZIMConversationType.Peer
+    );
+  } catch (error) {
+    // Report the error and skip this send.
+    return;
+  }
+  await sendReceiptMessage(zim, peerUserID, message, config, notification);
+}
+```
+</CodeGroup>
+:::
+
+### Send a message with a read receipt
+
+In `sendReceiptMessage`, set `hasReceipt` to `true` in `ZIMMessageSendConfig` and call `sendMessage`. You do not need to set the conversation's burn-after-reading duration again for subsequent messages.
+
+:::if{props.platform=undefined}
+The following example calls [sendMessage](@sendMessage) to send a one-on-one text message.
+
+<CodeGroup>
+```java title="Example"
+private void sendReceiptMessage(ZIM zim, String peerUserID,
+        ZIMMessageSentFullCallback sendCallback) {
+    ZIMMessageSendConfig config = new ZIMMessageSendConfig();
+    config.hasReceipt = true;
+    ZIMTextMessage message = new ZIMTextMessage("Please check your booking details.");
+    zim.sendMessage(message, peerUserID, ZIMConversationType.PEER, config, sendCallback);
+}
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="iOS|mac"}
+<CodeGroup>
+```objc title="Example"
+- (void)sendReceiptMessage:(ZIM *)zim
+                peerUserID:(NSString *)peerUserID
+                  callback:(ZIMMessageSentCallback)sendCallback {
+    ZIMMessageSendConfig *config = [[ZIMMessageSendConfig alloc] init];
+    config.hasReceipt = YES;
+    ZIMTextMessage *message = [[ZIMTextMessage alloc] initWithMessage:@"Please check your booking details."];
+    [zim sendMessage:message
+      toConversationID:peerUserID
+      conversationType:ZIMConversationTypePeer
+                config:config
+          notification:nil
+              callback:sendCallback];
+}
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="window"}
+<CodeGroup>
+```cpp title="Example"
+void sendReceiptMessage(ZIM *zim, const std::string &peerUserID,
+                        ZIMMessageSentCallback sendCallback) {
+    ZIMMessageSendConfig config;
+    config.hasReceipt = true;
+    auto message = std::make_shared<ZIMTextMessage>("Please check your booking details.");
+    zim->sendMessage(message, peerUserID, ZIMConversationType::ZIM_CONVERSATION_TYPE_PEER,
+                     config, nullptr, sendCallback);
+}
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="Flutter"}
+<CodeGroup>
+```dart title="Example"
+Future<void> sendReceiptMessage(ZIM zim, String peerUserID) async {
+  final config = ZIMMessageSendConfig(hasReceipt: true);
+  final message = ZIMTextMessage(message: 'Please check your booking details.');
+  await zim.sendMessage(message, peerUserID, ZIMConversationType.peer, config);
+}
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="Web|RN"}
+<CodeGroup>
+```typescript title="Example"
+async function sendReceiptMessage(zim: ZIM, peerUserID: string,
+    message: ZIMMessage, config: ZIMMessageSendConfig,
+    notification: ZIMMessageSendNotification): Promise<void> {
+  config.hasReceipt = true;
+  await zim.sendMessage(message, peerUserID, ZIMConversationType.Peer, config, notification);
+}
+```
+</CodeGroup>
+:::
+
+### Report the message as read
+
+On B's device, call `sendMessageReceiptsRead` after displaying the message to the user. Reporting it on arrival could start the timer before the user sees the content. In this example, `receivedMessage` is the message B read and `senderUserID` is A's user ID.
+
+:::if{props.platform=undefined}
+Include the messages the user has read in the list passed to [sendMessageReceiptsRead](@sendMessageReceiptsRead).
+
+<CodeGroup>
+```java title="Example"
+ArrayList<ZIMMessage> messages = new ArrayList<>();
+messages.add(receivedMessage);
+zim.sendMessageReceiptsRead(messages, senderUserID, ZIMConversationType.PEER,
+    new ZIMMessageReceiptsReadSentCallback() {
+        @Override
+        public void onMessageReceiptsReadSent(String conversationID,
+                ZIMConversationType conversationType, ArrayList<Long> errorMessageIDs,
+                ZIMError errorInfo) {
+            if (errorInfo.code != ZIMErrorCode.SUCCESS ||
+                    (errorMessageIDs != null && !errorMessageIDs.isEmpty())) {
+                // Keep this receipt pending and retry later.
+                return;
+            }
+            // Update the UI when the SDK provides the expiration time.
+        }
+    });
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="iOS|mac"}
+<CodeGroup>
+```objc title="Example"
+[zim sendMessageReceiptsRead:@[receivedMessage]
+              conversationID:senderUserID
+            conversationType:ZIMConversationTypePeer
+                    callback:^(NSString *conversationID, ZIMConversationType type,
+                               NSArray<NSNumber *> *errorMessageIDs, ZIMError *errorInfo) {
+    if (errorInfo.code != ZIMErrorCodeSuccess || errorMessageIDs.count > 0) {
+        // Keep the receipt pending and retry later.
+        return;
+    }
+    // The read receipt succeeded.
+}];
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="window"}
+<CodeGroup>
+```cpp title="Example"
+zim->sendMessageReceiptsRead(
+    {receivedMessage}, senderUserID, ZIMConversationType::ZIM_CONVERSATION_TYPE_PEER,
+    [](const std::string &conversationID, ZIMConversationType type,
+       const std::vector<long long> &errorMessageIDs, const ZIMError &errorInfo) {
+        if (errorInfo.code != ZIMErrorCode::ZIM_ERROR_CODE_SUCCESS || !errorMessageIDs.empty()) {
+            // Keep the receipt pending and retry later.
+            return;
+        }
+        // The read receipt succeeded.
+    });
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="Flutter"}
+<CodeGroup>
+```dart title="Example"
+Future<bool> reportRead(ZIM zim, ZIMMessage receivedMessage, String senderUserID) async {
+  try {
+    final result = await zim.sendMessageReceiptsRead(
+      [receivedMessage], senderUserID, ZIMConversationType.peer,
+    );
+    return result.errorMessageIDs.isEmpty;
+  } catch (error) {
+    return false;
+  }
+}
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="Web|RN"}
+<CodeGroup>
+```typescript title="Example"
+async function reportRead(zim: ZIM, receivedMessage: ZIMMessage,
+    senderUserID: string): Promise<boolean> {
+  try {
+    const result = await zim.sendMessageReceiptsRead(
+      [receivedMessage], senderUserID, ZIMConversationType.Peer
+    );
+    return result.errorMessageIDs.length === 0;
+  } catch (error) {
+    return false;
+  }
+}
+```
+</CodeGroup>
+:::
+
+This example reports one message at a time. If the call fails or `errorMessageIDs` is nonempty, keep the receipt pending and retry later. For receipt statuses and API details, see [Read receipts](../Messaging/Read%20receipts.mdx).
+
+### Display the remaining time
+
+Use `destructTime` from the latest message object returned by the SDK. This timestamp is in milliseconds. Hide the countdown if the value is missing or zero. If both timed deletion and burn-after-reading apply, the SDK returns the earlier expiration time.
+
+:::if{props.platform=undefined}
+Call `getDestructTime()` on [ZIMMessage](@-ZIMMessage) to read the expiration time. Use [callExperimentalAPI](/zim-android/client-sdks/api-reference/class#callexperimentalapi-zim) to get the SDK's current timestamp and calculate the remaining seconds. Implement `updateCountdown` to refresh the display and stop the timer at zero. Use the same expiration time on all devices. Do not restart the countdown when a callback arrives.
+:::
+
+:::if{props.platform="iOS|mac|window|Flutter|Web|RN"}
+Supply `sdkTimestamp` as the current time in milliseconds synchronized with the server clock. Subtract it from the expiration time and round up to whole seconds. Use the same expiration time on all devices. Do not restart the countdown when a callback arrives.
+:::
+
+:::if{props.platform=undefined}
+<CodeGroup>
+```java title="Example"
+long destructTime = message.getDestructTime();
+if (destructTime > 0) {
+    zim.callExperimentalAPI("{\"method\":\"getSDKTimestamp\"}",
+        new ZIMExperimentalAPICalledCallback() {
+            @Override
+            public void onExperimentalAPICalled(String result, ZIMError errorInfo) {
+                if (errorInfo.code != ZIMErrorCode.SUCCESS || result == null) {
+                    return;
+                }
+                try {
+                    long sdkTimestamp = new org.json.JSONObject(result).getLong("timestamp");
+                    long remainingMs = Math.max(0L, destructTime - sdkTimestamp);
+                    long remainingSeconds = (remainingMs + 999L) / 1000L;
+                    // Pass the remaining seconds to your countdown component.
+                    updateCountdown(message, remainingSeconds);
+                } catch (org.json.JSONException e) {
+                    // Hide the countdown until an SDK timestamp is available.
+                }
+            }
+        });
+}
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="iOS|mac"}
+<CodeGroup>
+```objc title="Example"
+long long destructTime = message.destructTime;
+if (destructTime > 0) {
+    long long remainingMs = MAX(0LL, destructTime - sdkTimestamp);
+    long long remainingSeconds = (remainingMs + 999) / 1000;
+    // Update the countdown with remainingSeconds.
+}
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="window"}
+<CodeGroup>
+```cpp title="Example"
+const long long destructTime = message->getDestructTime();
+if (destructTime > 0) {
+    const long long remainingMs = destructTime > sdkTimestamp ? destructTime - sdkTimestamp : 0;
+    const long long remainingSeconds = (remainingMs + 999) / 1000;
+    // Update the countdown with remainingSeconds.
+}
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="Flutter"}
+<CodeGroup>
+```dart title="Example"
+final destructTime = message.destructTime;
+if (destructTime > 0) {
+  final remainingMs = destructTime > sdkTimestamp ? destructTime - sdkTimestamp : 0;
+  final remainingSeconds = (remainingMs + 999) ~/ 1000;
+  // Update the countdown with remainingSeconds.
+}
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="Web|RN"}
+<CodeGroup>
+```typescript title="Example"
+const destructTime = message.destructTime ?? 0;
+if (destructTime > 0) {
+  const remainingMs = Math.max(0, destructTime - sdkTimestamp);
+  const remainingSeconds = Math.ceil(remainingMs / 1000);
+  // Update the countdown with remainingSeconds.
+}
+```
+</CodeGroup>
+:::
+
+### Handle the deletion event
+
+When the SDK reports that a message has expired after being read, refresh the conversation's message list and stop the countdown for the deleted message. You do not need to call `deleteMessages` again.
+
+:::if{props.platform=undefined}
+Handle [onMessageDeleted](@onMessageDeleted) in your existing `ZIMEventHandler`.
+
+<CodeGroup>
+```java title="Example"
+@Override
+public void onMessageDeleted(ZIM zim, ZIMMessageDeletedInfo info) {
+    if (info.messageDeleteType == ZIMMessageDeleteType.MESSAGES_DESTRUCTED_AFTER_READ) {
+        // Refresh the list for info.conversationID and stop the timers for deleted messages.
+        return;
+    }
+    // Handle other deletion types here.
+}
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="iOS|mac"}
+<CodeGroup>
+```objc title="Example"
+- (void)zim:(ZIM *)zim messageDeleted:(ZIMMessageDeletedInfo *)info {
+    if (info.messageDeleteType == ZIMMessageDeleteTypeMessagesDestructedAfterRead) {
+        // Refresh the list for info.conversationID and stop the timers for deleted messages.
+        return;
+    }
+    // Handle other deletion types here.
+}
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="window"}
+<CodeGroup>
+```cpp title="Example"
+void onMessageDeleted(ZIM *zim, const ZIMMessageDeletedInfo &info) override {
+    if (info.messageDeleteType ==
+        ZIMMessageDeleteType::ZIM_MESSAGE_DELETE_TYPE_MESSAGES_DESTRUCTED_AFTER_READ) {
+        // Refresh the list for info.conversationID and stop the timers for deleted messages.
+        return;
+    }
+    // Handle other deletion types here.
+}
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="Flutter"}
+<CodeGroup>
+```dart title="Example"
+ZIMEventHandler.onMessageDeleted = (ZIM zim, ZIMMessageDeletedInfo info) {
+  if (info.messageDeleteType == ZIMMessageDeleteType.messagesDestructedAfterRead) {
+    // Refresh the list for info.conversationID and stop the timers for deleted messages.
+    return;
+  }
+  // Handle other deletion types here.
+};
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="Web|RN"}
+<CodeGroup>
+```typescript title="Example"
+zim.on('messageDeleted', (zim: ZIM, info: ZIMMessageDeletedEventResult) => {
+  if (info.messageDeleteType === ZIMMessageDeleteType.MessagesDestructedAfterRead) {
+    // Refresh the list for info.conversationID and stop the timers for deleted messages.
+    return;
+  }
+  // Handle other deletion types here.
+});
+```
+</CodeGroup>
+:::
+
+## Verify the integration
+
+Enable only burn-after-reading in the test conversation. Sign in as B on a phone and a computer.
+
+| Action | Expected result |
+| --- | --- |
+| A sends a text message with a read receipt. B leaves it unread. | No timer starts. |
+| B reads it on the phone and the read receipt succeeds. | Both participants see the same expiration time. |
+| B opens the message on the computer before it expires. | The computer displays the remaining time without restarting the timer. |
+| The message expires. | All online devices remove only the expired message. |

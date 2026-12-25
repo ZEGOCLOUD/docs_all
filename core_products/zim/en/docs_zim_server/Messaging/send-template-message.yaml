@@ -1,0 +1,257 @@
+openapi: 3.0.0
+info:
+  title: open-api-desc
+  version: 1.0.0
+  contact:
+    name: ZEGOCLOUD Technical Support
+    email: support@zegocloud.com
+servers:
+  $ref: ../shared-components.yaml#/servers
+tags:
+- messaging
+paths:
+  /:
+    post:
+      tags:
+      - messaging
+      summary: BatchSendMessage
+      description: |
+        Send personalized one-to-one messages to up to 100 recipients in one request. Supply a shared [message template](/zim-server/messaging/messagebody-introduction#template-messages) and a separate set of values for each recipient.
+
+        <Note title="Content moderation">
+        Server messages bypass content moderation by default. Contact ZEGOCLOUD Technical Support to enable it for server messages. Each message is checked after its template is rendered.
+        </Note>
+
+        Recipients receive the following ZIM SDK events.
+
+        | iOS-25% | Android-25% | macOS-25% | Windows-25% |
+        |----|----|----|----|
+        | [peerMessageReceived](/zim-ios/client-sdks/api-reference/protocol#zimpeermessagereceivedinfofromuserid-zimeventhandler) | [onPeerMessageReceived](/zim-android/client-sdks/api-reference/class#onpeermessagereceived-zimeventhandler) | [peerMessageReceived](/zim-macos/client-sdks/api-reference/protocol#zimpeermessagereceivedinfofromuserid-zimeventhandler) | [onPeerMessageReceived](/zim-win/client-sdks/api-reference/class#onpeermessagereceived-zimeventhandler) |
+
+        | Web-25% | Flutter-25% | React Native-25% | Unity3D-25% |
+        |----|----|----|----|
+        | [onPeerMessageReceived](/zim-web/client-sdks/api-reference/class#onpeermessagereceived-zimeventhandler) | [onPeerMessageReceived](/zim-flutter/client-sdks/api-reference/class#onpeermessagereceived-zimeventhandler) | [onPeerMessageReceived](/zim-rn/client-sdks/api-reference/class#onpeermessagereceived-zimeventhandler) | [OnReceivePeerMessage](/zim-u3d/client-sdks/api-reference/class#onreceivepeermessage-zimeventhandler) |
+
+        <Note title="Note">
+        The sender (`FromUserId`) and each recipient (`ToUserId`) must have logged in to ZIM using `login` or been registered through the server API.
+        </Note>
+
+        <Note title="Note">
+        `FromUserId` and `ToUserId` can contain only digits, English letters, spaces, and the following characters: `! # $ % & ( ) + - : ; < = . > ? @ [ ] ^ _ { } | ~`.
+
+        If the sender uses an SDK earlier than 2.0.0, the server supports only command messages (`MessageType` 2). ZEGOCLOUD recommends using the latest SDK.
+
+        The sender's client also receives text messages (`MessageType` 1) if it uses SDK 2.7.0 or later.
+
+        Sending and receiving custom messages (`MessageType` 200) requires SDK 2.8.0 or later on both clients. A recipient using SDK 2.0.0 or later but earlier than 2.8.0 receives the message as an unknown type and cannot access its content. Upgrade to 2.8.0 or later to access the content. SDK 1.x clients receive neither the custom message nor an unknown message.
+        </Note>
+
+        <Note title="Pricing and rate limits">
+        Contact ZEGOCLOUD Technical Support to enable this paid feature. Billing is in increments of 100 queries per second (QPS).
+
+        - **API requests** start at 100 requests per second and can be increased to 2,000 QPS.
+        - **Messages** start at 6,000 per minute. The per-minute limit equals the provisioned QPS multiplied by 60. One request that sends a message to each of 100 users counts as one request and 100 messages.
+
+        At 200 QPS, you can make 200 requests per second and send 12,000 messages per minute.
+        </Note>
+      operationId: send-template-message
+      parameters:
+      - name: Action
+        in: query
+        description: |
+          > API prototype parameter
+          >
+          > https://zim-api.zego.im/?Action=BatchSendMessage
+        required: true
+        schema:
+          type: string
+          enum:
+          - BatchSendMessage
+        style: form
+        explode: true
+      - $ref: ../shared-components.yaml#/components/parameters/AppId
+      - $ref: ../shared-components.yaml#/components/parameters/SignatureNonce
+      - $ref: ../shared-components.yaml#/components/parameters/Timestamp
+      - $ref: ../shared-components.yaml#/components/parameters/SignatureVersion
+      - $ref: ../shared-components.yaml#/components/parameters/Signature
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BatchSendMessageRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BatchSendMessageResponse'
+components:
+  schemas:
+    BatchSendMessageRequest:
+      type: object
+      required:
+      - FromUserId
+      - Items
+      - MessageType
+      - Priority
+      - MessageBody
+      properties:
+        FromUserId:
+          type: string
+          description: Sender user ID.
+          maxLength: 32
+          example: u1
+        Items:
+          type: array
+          description: List of 1 to 100 recipients and their template parameters.
+          maxItems: 100
+          minItems: 1
+          items:
+            type: object
+            required: [ToUserId]
+            properties:
+              ToUserId:
+                type: string
+                description: Recipient user ID. It must differ from `FromUserId`.
+                maxLength: 32
+              Params:
+                type: object
+                description: Values for this recipient when `MessageBody.Message` contains `{{`. The rendered message must meet the size limit for its type.
+              OfflinePushParams:
+                type: object
+                description: Values for this recipient when offline push is supported and enabled and `MessageBody.OfflinePush.Content` contains `{{`.
+          example:
+          - ToUserId: user_a
+            Params:
+              order_no: A1001
+            OfflinePushParams:
+              order_no: A1001
+          - ToUserId: user_b
+            Params:
+              order_no: B2002
+            OfflinePushParams:
+              order_no: B2002
+        MessageType:
+          type: number
+          description: Message type. See [MessageBody](/zim-server/messaging/messagebody-introduction) for supported one-to-one message types.
+          example: 1
+        Priority:
+          type: number
+          format: int32
+          description: |
+            [Message priority](/zim-android/introduction/basic-concepts#message-priority). Use 1 for low, 2 for medium, or 3 for high.
+          enum:
+          - 1
+          - 2
+          - 3
+          example: 1
+        MessageBody:
+          type: object
+          description: |
+            For the message format, see [MessageBody](/zim-server/messaging/messagebody-introduction). The server renders `MessageBody.Message` with `Items[].Params` and `MessageBody.OfflinePush.Content` with `Items[].OfflinePushParams`. Fields without `{{` are sent unchanged.
+
+            See [Template messages](/zim-server/messaging/messagebody-introduction#template-messages) and [Message template parsing rules](/zim-server/messaging/template-parse-rules). For more complex templates, contact ZEGOCLOUD Technical Support.
+          example:
+            Message: Payment received for order {{.order_no}}
+            OfflinePush:
+              Enable: 1
+              Content: Order {{.order_no}} paid
+        SubMsgType:
+          type: number
+          description: Custom message subtype from 0 to 200. Set this only for custom messages.
+        SearchedContent:
+          type: string
+          description: Client search field for custom messages only. The default limit is 64 bytes. Clients cannot search for the message without this field.
+        SendMsgOptions:
+          type: object
+          description: Optional delivery settings.
+          properties:
+            NoUnread:
+              type: boolean
+              description: Set to `true` to keep the unread count unchanged. The default, `false`, increments the count.
+              example: true
+    BatchSendMessageResponse:
+      type: object
+      properties:
+        Code:
+          type: number
+          description: |
+            If at least one message is sent successfully, `Code` is 0. Check `ErrorList` for individual failures. If all messages fail, `Code` is the corresponding error code. The table lists only the codes specific to this API. For the full list, see [Return codes](/zim-server/return-codes).
+
+            <table>
+            <tbody>
+            <tr><th>Code / SubCode</th><th>Description</th><th>Resolution</th></tr>
+            <tr><td>660000011</td><td>The request exceeds 100 recipients.</td><td>Split <code>Items</code> into batches of up to 100 entries.</td></tr>
+            <tr><td>660000025</td><td>The command message failed with <code>IsBase64</code> set to 1.</td><td>Use 1 only for binary command messages and verify the Base64 encoding.</td></tr>
+            <tr><td>660400001</td><td>The rendered message exceeds the size limit.</td><td>Reduce the size of the rendered content.</td></tr>
+            <tr><td>660400105</td><td>Invalid shared template syntax. The top-level <code>Code</code> reports the error.</td><td>Check <code>MessageBody.Message</code> and the enabled offline push template.</td></tr>
+            <tr><td>660400105</td><td>A recipient has missing or invalid parameters, or rendering failed. The error appears in <code>ErrorList[].SubCode</code>.</td><td>Check the corresponding <code>Params</code> or <code>OfflinePushParams</code>.</td></tr>
+            <tr><td>660400106</td><td>Batch sending is disabled for the app. The top-level <code>Code</code> reports the error.</td><td>Contact ZEGOCLOUD Technical Support to enable batch sending for your <code>AppId</code>.</td></tr>
+            <tr><td>660400109</td><td>The number of messages sent per minute exceeds the limit.</td><td>Contact ZEGOCLOUD Technical Support to adjust the per-minute message limit.</td></tr>
+            </tbody></table>
+          example: 0
+        Message:
+          type: string
+          description: Result message.
+          example: success
+        RequestId:
+          type: string
+          description: Request ID.
+          example: '343649807833778782'
+        ErrorList:
+          type: array
+          description: |
+            Check both `Code` and `ErrorList` to determine which messages failed.
+
+            - If `Code` is 0 and the list is empty, all messages were sent successfully.
+            - If `Code` is 0 and the list is nonempty, some messages failed. Check each `SubCode`.
+            - If `Code` is nonzero and the list is empty, the request failed because of invalid parameters, a rate limit, or a system error.
+            - If `Code` is nonzero and the list is nonempty, all messages failed.
+          items:
+            type: object
+            properties:
+              UserId:
+                type: string
+                description: User ID of the failed recipient.
+                example: u3
+              SubCode:
+                type: number
+                description: Recipient-specific error. See the table under `Code` or [Return codes](/zim-server/return-codes).
+                example: 1
+        SuccList:
+          type: array
+          description: Recipients whose messages were sent successfully.
+          items:
+            type: object
+            properties:
+              UserId:
+                type: string
+                description: Recipient user ID.
+                example: id4
+              MsgId:
+                type: string
+                description: Globally unique message ID.
+                example: '6654861479614'
+              MsgSeq:
+                type: number
+                description: Message sequence number. Empty for command messages. Use it to [recall a one-to-one message](/zim-server/messaging/recall-a-one-to-one-message).
+                example: 1
+        AuditInfos:
+          type: array
+          description: Moderation failures, including the reason for each rejection.
+          items:
+            type: object
+            properties:
+              Index:
+                type: number
+                description: |
+                  If ZIM content moderation is enabled and your server did not reject the message through [Callback on message not sent yet](/zim-server/callbacks/message-not-sent-yet), this is the zero-based index of the item that failed moderation in a combined message. For other message types, the value is 0.
+
+                  If your server rejected the message through this callback, the value is 0 for all message types.
+                example: 0
+              Reason:
+                type: string
+                description: Reason for rejection.
+                example: reason
