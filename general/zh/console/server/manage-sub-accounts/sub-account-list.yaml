@@ -1,0 +1,140 @@
+openapi: 3.0.0
+info:
+  title: ZEGO Console API
+  version: 1.0.0
+servers:
+  - url: https://console-api.zego.im
+paths:
+  /api/v1:
+    post:
+      x-docuo-auth-type: zego-console
+      tags:
+        - manage-sub-accounts
+      summary: subAccountList
+      description: |
+        查询当前主账号下的子账号，按 `user_id` 降序排列。
+
+        按邮箱搜索时，请逐页核对完整邮箱。确认匹配后再使用 `list[].user_id` 修改账号或设置权限。若 `list` 为空，表示当前页没有匹配记录。
+
+        <Warning title="注意">
+        调用接口前请确保当前 API Key 已获得 **`subAccountList` 权限**，参考[快速开始-配置接口授权](/console-server/quick-start#2-配置接口授权)。
+        </Warning>
+      operationId: sub-account-list
+      parameters:
+        - $ref: ../shared-components.yaml#/components/parameters/AccessKeyId
+        - $ref: ../shared-components.yaml#/components/parameters/AccessTimestamp
+        - $ref: ../shared-components.yaml#/components/parameters/AccessNonce
+        - $ref: ../shared-components.yaml#/components/parameters/AccessSignature
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                action:
+                  type: string
+                  description: 固定填写 `subAccountList`，区分大小写。
+                  enum:
+                    - subAccountList
+                page:
+                  type: integer
+                  description: 页码，填写正整数。第一页填 `1`。
+                  minimum: 1
+                page_size:
+                  type: integer
+                  description: 每页条数，填写正整数。例如填 `10`，每页最多返回 10 条。
+                  minimum: 1
+                search_key:
+                  type: string
+                  description: 匹配手机号、邮箱或联系人中的部分文字，忽略大小写和关键词首尾空白。留空查询全部
+              required:
+                - action
+                - page
+                - page_size
+              example:
+                action: subAccountList
+                page: 1
+                page_size: 10
+                search_key: lee@example.com
+      responses:
+        '200':
+          description: 查询子账号成功
+          headers:
+            X-Request-Id:
+              $ref: ../shared-components.yaml#/components/headers/RequestId
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  page:
+                    type: integer
+                    description: 页码，从 1 开始
+                  total:
+                    type: integer
+                    description: 匹配总数
+                  list:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        user_id:
+                          type: integer
+                          description: 子账号 ID
+                          format: int64
+                        email:
+                          type: string
+                          description: 邮箱
+                        mobile:
+                          type: string
+                          description: 手机号
+                        contacts:
+                          type: string
+                          description: 联系人
+                        apps:
+                          type: array
+                          items:
+                            type: integer
+                            format: int64
+                          description: 已授权的应用 ID，无授权为 `[]`
+                        permissions:
+                          type: array
+                          items:
+                            type: string
+                          description: 已授权的控制台菜单权限值，无授权为 `[]`，不含星图菜单
+                    description: 当前页子账号，无结果为 `[]`
+                example:
+                  page: 1
+                  total: 1
+                  list:
+                    - user_id: 20001
+                      email: lee@example.com
+                      mobile: ''
+                      contacts: 小李
+                      apps:
+                        - 10001
+                      permissions:
+                        - 项目管理-查看
+        '400':
+          description: InvalidParameter.InvalidValue：page 和 page_size 均必填，且必须为正整数。省略任一字段或传入 0 也会返回此错误。
+          headers:
+            X-Request-Id:
+              $ref: ../shared-components.yaml#/components/headers/RequestId
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: ../shared-components.yaml#/components/schemas/Error
+                example:
+                  request_id: example-123
+                  code: InvalidParameter.InvalidValue
+                  message: invalid parameter value
+        '401':
+          $ref: ../shared-components.yaml#/components/responses/Unauthorized
+        '403':
+          $ref: ../shared-components.yaml#/components/responses/Forbidden
+        '429':
+          $ref: ../shared-components.yaml#/components/responses/TooManyRequests
+        '500':
+          $ref: ../shared-components.yaml#/components/responses/InternalError
