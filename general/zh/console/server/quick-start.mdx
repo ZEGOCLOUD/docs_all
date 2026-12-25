@@ -1,0 +1,314 @@
+# 快速开始
+---
+
+本文以只读接口 `listApps` 为例，实现查询应用列表，验证密钥、授权和签名，此操作不会修改账号数据。
+
+## 1. 获取 API Key
+
+1. 登录 [ZEGO 控制台](https://console.zego.im/)，点击右上角头像选择 **API Key 管理**。
+    <Frame width="512" height="auto" >
+      <img src="https://doc-media.zego.im/general/zh/console/server/console_1.webp" />
+    </Frame>
+    <Frame width="512" height="auto" >
+      <img src="https://doc-media.zego.im/general/zh/console/server/console_2.webp" />
+    </Frame>
+2. 点击 **创建 API Key**，填写名称，生成 Access Key 和 Access Secret 并保存。
+    <Frame width="512" height="auto" >
+      <img src="https://doc-media.zego.im/general/zh/console/server/console_3.webp" />
+    </Frame>
+
+    <Warning title="注意">
+    如果使用子账号，请联系主账号管理员完成创建密钥操作。
+    </Warning>
+
+## 2. 配置接口授权
+
+1. 在该密钥所在行点击 **编辑接口授权**，勾选需要调用的接口并保存。首次测试请勾选 `listApps`，每个操作都需要单独授权。重新授权时，请确认所有要保留的接口都已勾选。
+    <Frame width="512" height="auto" >
+      <img src="https://doc-media.zego.im/general/zh/console/server/console_4.webp" />
+    </Frame>
+2. 点击 **查看明文**，复制完整的 Access Key 和 Access Secret。
+    <Frame width="512" height="auto" >
+      <img src="https://doc-media.zego.im/general/zh/console/server/console_5.webp" />
+    </Frame>
+
+## 3. 运行示例
+
+请求地址为 `https://console-api.zego.im/api/v1`，以下示例代码已填好地址。在服务端设置环境变量（以下为 Shell 示例，生产环境请通过密钥管理系统注入）：
+
+```bash
+export OPENAPI_KEY='替换为完整的 Access Key'
+export OPENAPI_SECRET='替换为完整的 Access Secret'
+```
+
+选择一种语言，将示例保存到本地，在设置环境变量的同一终端运行。
+
+| 语言 | 运行环境 | 文件名 | 运行命令 |
+| --- | --- | --- | --- |
+| Python | Python 3.6+，需安装 `requests` | `demo.py` | `python3 demo.py` |
+| Node.js | Node.js 18+，CommonJS | `demo.js` | `node demo.js` |
+| Go | Go 1.16+ | `demo.go` | `go run demo.go` |
+
+如果选择 Python，请先在当前 Python 环境中运行 `python3 -m pip install requests`。Node.js 和 Go 示例只使用内置模块或标准库。如果 Node.js 项目配置了 `"type": "module"`，请将文件保存为 `demo.cjs` 并运行 `node demo.cjs`。
+
+<Note title="说明">
+调用其他接口时，请修改示例中的请求参数（Python 和 Node.js 的 `par`，Go 的 `params`），再重新运行示例。请直接发送参与签名的请求体，避免重复序列化导致验签失败。
+</Note>
+
+<CodeGroup>
+
+```python title="Python"
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import time
+
+import requests
+
+
+# 生成签名，时间戳、随机串和请求体之间用换行符分隔
+# Access-Signature = HMAC-SHA256(AccessSecret, Timestamp + "\n" + Nonce + "\n" + Body)
+def GenerateSignature(accessSecret, timestamp, nonce, body):
+    message = f"{timestamp}\n{nonce}\n".encode("utf-8") + body
+    return hmac.new(accessSecret.encode("utf-8"), message, hashlib.sha256).hexdigest()
+
+
+if __name__ == "__main__":
+    # 请在环境变量中配置同一对 Access Key ID 和 Access Secret
+    accessKeyId = os.getenv("OPENAPI_KEY")
+    accessSecret = os.getenv("OPENAPI_SECRET")
+    if not accessKeyId or not accessSecret:
+        raise SystemExit("请先设置 OPENAPI_KEY 和 OPENAPI_SECRET")
+
+    # 以下示例调用 listApps API 查询应用列表的第 1 页，每页最多返回 10 个应用
+    par = {
+        "action": "listApps",
+        "page": 1,
+        "page_size": 10,
+    }
+    body = json.dumps(par, separators=(",", ":")).encode("utf-8")
+
+    # 每次请求都要重新生成随机串和秒级时间戳
+    nonce = secrets.token_hex(16)
+    timestamp = str(int(time.time()))
+
+    # 生成签名
+    sig = GenerateSignature(accessSecret, timestamp, nonce, body)
+
+    # 请求头中的时间戳和随机串必须与生成签名时一致
+    headers = {
+        "Content-Type": "application/json",
+        "Access-Key-Id": accessKeyId,
+        "Access-Timestamp": timestamp,
+        "Access-Nonce": nonce,
+        "Access-Signature": sig,
+    }
+
+    # 直接发送参与签名的请求体，禁止重定向以免泄露鉴权请求头
+    url = "https://console-api.zego.im/api/v1"
+    try:
+        req = requests.post(
+            url, headers=headers, data=body, timeout=10, allow_redirects=False
+        )
+    except requests.RequestException as error:
+        raise SystemExit(f"请求失败：{error}")
+
+    print("HTTP:", req.status_code)
+    print("X-Request-Id:", req.headers.get("X-Request-Id"))
+    print("Response:", req.text)
+    if req.status_code == 429:
+        print("重试前至少等待（秒）：", req.headers.get("Retry-After"))
+    if req.status_code != 200:
+        raise SystemExit(1)
+```
+
+```js title="JavaScript"
+const crypto = require('node:crypto');
+const https = require('node:https');
+
+// 请在环境变量中配置同一对 Access Key ID 和 Access Secret
+const url = 'https://console-api.zego.im/api/v1';
+const accessKeyId = process.env.OPENAPI_KEY;
+const accessSecret = process.env.OPENAPI_SECRET;
+
+if (!accessKeyId || !accessSecret) {
+    console.error('请先设置 OPENAPI_KEY 和 OPENAPI_SECRET');
+    process.exit(1);
+}
+
+// 生成签名，时间戳、随机串和请求体之间用换行符分隔
+// Access-Signature = HMAC-SHA256(AccessSecret, Timestamp + "\n" + Nonce + "\n" + Body)
+function GenerateSignature(accessSecret, timestamp, nonce, body) {
+    const hmac = crypto.createHmac('sha256', accessSecret);
+    hmac.update(`${timestamp}\n${nonce}\n${body}`, 'utf8');
+    return hmac.digest('hex');
+}
+
+// 以下示例调用 listApps API 查询应用列表的第 1 页，每页最多返回 10 个应用
+const par = {
+    action: 'listApps',
+    page: 1,
+    page_size: 10,
+};
+const body = JSON.stringify(par);
+
+// 每次请求都要重新生成随机串和秒级时间戳
+const nonce = crypto.randomBytes(16).toString('hex');
+const timestamp = String(Math.floor(Date.now() / 1000));
+
+// 生成签名，请求头中的时间戳和随机串必须与生成签名时一致
+const sig = GenerateSignature(accessSecret, timestamp, nonce, body);
+const headers = {
+    'Content-Type': 'application/json',
+    'Access-Key-Id': accessKeyId,
+    'Access-Timestamp': timestamp,
+    'Access-Nonce': nonce,
+    'Access-Signature': sig,
+};
+
+const options = { method: 'POST', headers, signal: AbortSignal.timeout(10000) };
+const req = https.request(url, options, function (response) {
+    let result = '';
+    response.setEncoding('utf8');
+    response.on('data', function (chunk) {
+        result += chunk;
+    });
+    response.on('end', function () {
+        console.log('HTTP:', response.statusCode);
+        console.log('X-Request-Id:', response.headers['x-request-id']);
+        console.log('Response:', result);
+        if (response.statusCode === 429) {
+            console.error('重试前至少等待（秒）：', response.headers['retry-after']);
+        }
+        if (response.statusCode !== 200) {
+            process.exitCode = 1;
+        }
+    });
+    response.on('error', function (error) {
+        console.error('读取响应失败：', error.message);
+        process.exitCode = 1;
+    });
+});
+
+req.on('error', function (error) {
+    console.error('请求失败：', error.message);
+    process.exitCode = 1;
+});
+
+// 直接发送参与签名的请求体，不再重复序列化
+req.end(body);
+```
+
+```go title="Go"
+package main
+
+import (
+	"bytes"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"strconv"
+	"time"
+)
+
+// 请在环境变量中配置同一对 Access Key ID 和 Access Secret
+var addr = "https://console-api.zego.im/api/v1"
+var accessKeyID = os.Getenv("OPENAPI_KEY")
+var accessSecret = os.Getenv("OPENAPI_SECRET")
+
+func main() {
+	if accessKeyID == "" || accessSecret == "" {
+		log.Fatal("请先设置 OPENAPI_KEY 和 OPENAPI_SECRET")
+	}
+
+	// 以下示例调用 listApps API 查询应用列表的第 1 页，每页最多返回 10 个应用
+	params := map[string]interface{}{
+		"action":    "listApps",
+		"page":      1,
+		"page_size": 10,
+	}
+	body, err := json.Marshal(params)
+	if err != nil {
+		log.Fatal("请求体序列化失败：", err)
+	}
+
+	timestamp := strconv.FormatInt(time.Now().Unix(), 10)
+	// 每次请求都要生成新的 32 位十六进制随机串
+	nonce := make([]byte, 16)
+	if _, err := rand.Read(nonce); err != nil {
+		log.Fatal("生成随机数失败：", err)
+	}
+	hexNonce := hex.EncodeToString(nonce)
+
+	// 生成签名，直接发送参与签名的请求体
+	signature := generateSignature(accessSecret, timestamp, hexNonce, body)
+	req, err := http.NewRequest(http.MethodPost, addr, bytes.NewReader(body))
+	if err != nil {
+		log.Fatal("创建请求失败：", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Access-Key-Id", accessKeyID)
+	// 请求头中的时间戳和随机串必须与生成签名时一致
+	req.Header.Set("Access-Timestamp", timestamp)
+	req.Header.Set("Access-Nonce", hexNonce)
+	req.Header.Set("Access-Signature", signature)
+
+	client := &http.Client{
+		Timeout: 10 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			// 不向其他地址转发鉴权请求头，直接读取原始响应。
+			return http.ErrUseLastResponse
+		},
+	}
+	rsp, err := client.Do(req)
+	if err != nil {
+		log.Fatal("请求失败：", err)
+	}
+
+	data, err := io.ReadAll(rsp.Body)
+	rsp.Body.Close()
+	if err != nil {
+		log.Fatal("读取响应失败：", err)
+	}
+	fmt.Println("HTTP:", rsp.StatusCode)
+	fmt.Println("X-Request-Id:", rsp.Header.Get("X-Request-Id"))
+	fmt.Println("Response:", string(data))
+	if rsp.StatusCode == http.StatusTooManyRequests {
+		fmt.Println("重试前至少等待（秒）：", rsp.Header.Get("Retry-After"))
+	}
+	if rsp.StatusCode != http.StatusOK {
+		os.Exit(1)
+	}
+}
+
+// 生成签名，时间戳、随机串和请求体之间用换行符分隔
+// Access-Signature = HMAC-SHA256(AccessSecret, Timestamp + "\n" + Nonce + "\n" + Body)
+func generateSignature(accessSecret, timestamp, nonce string, body []byte) string {
+	h := hmac.New(sha256.New, []byte(accessSecret))
+	h.Write([]byte(timestamp + "\n" + nonce + "\n"))
+	h.Write(body)
+	return hex.EncodeToString(h.Sum(nil))
+}
+```
+</CodeGroup>
+
+## 4. 验证调用结果
+
+示例依次输出 HTTP 状态码、请求 ID 和响应体。收到 HTTP `200` 且响应体包含 `total`、`page` 和 `list` 即表示调用成功。以下为示例输出。
+
+```text
+HTTP: 200
+X-Request-Id: example-123
+Response: {"total":1,"page":1,"list":[{"app_id":10001,"project_name":"在线课堂","status":1}]}
+```
+
+没有应用时返回 `{"total":0,"page":1,"list":[]}`，同样表示成功。收到 HTTP `429` 时，示例会输出重试前至少需要等待的秒数。等待后请重新运行示例生成新签名。其他错误请查看[错误码](./error-code.mdx)。

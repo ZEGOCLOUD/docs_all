@@ -1,0 +1,137 @@
+openapi: 3.0.0
+info:
+  title: ZEGO Console API
+  version: 1.0.0
+paths: {}
+components:
+  parameters:
+    AccessKeyId:
+      name: Access-Key-Id
+      in: header
+      required: true
+      description: 完整的 Access Key，包含 ak_ 前缀，共 16 个字符。例如 ak_0123456789012。
+      schema:
+        type: string
+        pattern: ^ak_.{13}$
+    AccessTimestamp:
+      name: Access-Timestamp
+      in: header
+      required: true
+      description: 当前 Unix 时间戳（秒），与服务器时间相差不得超过 300 秒。请将毫秒时间戳除以 1000 并向下取整。
+      schema:
+        type: integer
+        format: int64
+    AccessNonce:
+      name: Access-Nonce
+      in: header
+      required: true
+      description: 每次请求用安全随机数生成器生成 16 字节，转为 32 个小写十六进制字符（0–9、a–f），不含连字符。重试时重新生成。
+      schema:
+        type: string
+        pattern: ^[0-9a-f]{32}$
+    AccessSignature:
+      name: Access-Signature
+      in: header
+      required: true
+      description: 在服务端使用 Access Secret 对签名原文计算 HMAC-SHA256， 64 个小写十六进制字符。请求体、时间戳或随机串变化后需重新签名。
+      schema:
+        type: string
+        pattern: ^[0-9a-f]{64}$
+  headers:
+    RequestId:
+      description: 请求 ID，失败时与响应体中的 request_id 相同。
+      schema:
+        type: string
+  schemas:
+    Error:
+      type: object
+      required:
+        - request_id
+        - code
+        - message
+      properties:
+        request_id:
+          type: string
+          description: 请求 ID
+        code:
+          type: string
+          description: 错误码
+        message:
+          type: string
+          description: 错误说明
+  responses:
+    BadRequest:
+      description: 请求参数错误。检查 JSON 格式、必填字段和 action 的取值。
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Error'
+            example:
+              request_id: example-123
+              code: InvalidParameter.Missing
+              message: missing required parameter
+    Unauthorized:
+      description: 鉴权失败。请按 code 排查。缺少鉴权头时检查代理是否转发全部四个 Access 请求头。凭据无效时核对密钥和签名使用的请求体字节。
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Error'
+            example:
+              request_id: example-123
+              code: Authentication.InvalidCredential
+              message: invalid authentication credential
+    Forbidden:
+      description: Authorization.ActionNotGranted：请主账号管理员在 API Key 管理中为当前密钥勾选本接口并保存，再重新签名调用。
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Error'
+            example:
+              request_id: example-123
+              code: Authorization.ActionNotGranted
+              message: action not granted
+    TooManyRequests:
+      description: 请求超过频率限制。按 Retry-After 指定的秒数等待后，重新签名并发送请求。
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+        Retry-After:
+          description: 再次请求前至少需要等待的秒数。
+          schema:
+            type: integer
+            example: 2
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Error'
+            example:
+              request_id: example-123
+              code: RequestLimit.Exceeded
+              message: request limit exceeded
+    InternalError:
+      description: 服务端请求失败。记录 request_id，按调用方式中的重试策略处理。
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Error'
+            example:
+              request_id: example-123
+              code: InternalError.RequestFailed
+              message: internal request failed
