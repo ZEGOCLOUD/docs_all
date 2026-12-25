@@ -1,0 +1,259 @@
+# Skip server callbacks for individual messages
+
+---
+
+## Overview
+
+ZIM sends requests to your server before and after sending a message.
+
+- [Callback on message not sent yet](/zim-server/callbacks/message-not-sent-yet) lets your server check permissions or moderate content before ZIM sends a message.
+- [Callback on message sent](/zim-server/callbacks/message-sent) lets your server synchronize the result of the send operation.
+
+When sending or editing an individual message, you can skip either callback or both. This setting affects only requests from ZIM to your server. Your client must still handle the send or edit result returned by the SDK.
+
+<Note title="Note">
+This feature is available in ZIM SDK 3.4.0 and later.
+</Note>
+
+## Prerequisites
+
+- Contact ZEGOCLOUD Technical Support to configure the endpoints for the message callbacks you use.
+- [Initialize the SDK and log in](./Send%20and%20receive%20messages.mdx).
+
+<Warning title="Warning">
+This feature is disabled by default. Contact ZEGOCLOUD Technical Support to enable it.
+</Warning>
+
+## Implementation
+
+### Choose which callbacks to skip
+
+Use [ZIMMessageSendConfig](@-ZIMMessageSendConfig) when sending a message and [ZIMMessageEditConfig](@-ZIMMessageEditConfig) when editing one. Both fields default to `false`.
+
+- `isDisableServerPreSendCallback` specifies whether to skip [Callback on message not sent yet](/zim-server/callbacks/message-not-sent-yet).
+- `isDisableServerPostSendCallback` specifies whether to skip [Callback on message sent](/zim-server/callbacks/message-sent).
+
+The following table assumes that you have configured both callbacks and that the operation meets the conditions for triggering both.
+
+| Callbacks to skip | `isDisableServerPreSendCallback` | `isDisableServerPostSendCallback` |
+| --- | --- | --- |
+| Neither | `false` | `false` |
+| [Callback on message not sent yet](/zim-server/callbacks/message-not-sent-yet) | `true` | `false` |
+| [Callback on message sent](/zim-server/callbacks/message-sent) | `false` | `true` |
+| Both | `true` | `true` |
+
+<Warning title="Keep required checks enabled">
+If your server uses [Callback on message not sent yet](/zim-server/callbacks/message-not-sent-yet) to review content or check permissions, leave it enabled. Your server cannot block a message through a callback that you skip.
+</Warning>
+
+### Skip callbacks when sending a message
+
+Pass the configured `ZIMMessageSendConfig` object to [sendMessage](@sendMessage). In this example, `zim` is a ZIM instance with a signed-in user.
+
+If your server needs to review the content before sending and does not need to save the message again afterward, skip only [Callback on message sent](/zim-server/callbacks/message-sent). The example sends a one-on-one text message. `peerUserID` is the recipient's user ID.
+
+:::if{props.platform=undefined}
+Implement [ZIMMessageSentFullCallback](/zim-android/client-sdks/api-reference/interface#zimmessagesentfullcallback) as `sendCallback`. In `onMessageSent`, update the send status based on `errorInfo.code`.
+:::
+
+:::if{props.platform="iOS|mac"}
+Implement `ZIMMessageSentCallback` as `sendCallback` to handle the send result.
+:::
+
+:::if{props.platform="window"}
+This example uses the `zim` namespace. Implement `ZIMMessageSentCallback` as `sendCallback`.
+:::
+
+:::if{props.platform="Flutter"}
+Call `sendMessage` in an asynchronous method and obtain the send result from the returned `Future`.
+:::
+
+:::if{props.platform="Web|RN"}
+`message` is the text message to send. Create a separate `config` for this message and provide your own `notification` handler.
+:::
+
+:::if{props.platform=undefined}
+<CodeGroup>
+```java title="Example"
+ZIMMessageSendConfig config = new ZIMMessageSendConfig();
+config.isDisableServerPreSendCallback = false;
+config.isDisableServerPostSendCallback = true;
+
+ZIMTextMessage message = new ZIMTextMessage("Meeting room booked.");
+zim.sendMessage(message, peerUserID, ZIMConversationType.PEER, config, sendCallback);
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="iOS|mac"}
+<CodeGroup>
+```objc title="Example"
+ZIMMessageSendConfig *config = [[ZIMMessageSendConfig alloc] init];
+config.isDisableServerPreSendCallback = NO;
+config.isDisableServerPostSendCallback = YES;
+
+ZIMTextMessage *message = [[ZIMTextMessage alloc] initWithMessage:@"Meeting room booked."];
+[zim sendMessage:message
+    toConversationID:peerUserID
+    conversationType:ZIMConversationTypePeer
+              config:config
+        notification:nil
+            callback:sendCallback];
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="window"}
+<CodeGroup>
+```cpp title="Example"
+ZIMMessageSendConfig config;
+config.isDisableServerPreSendCallback = false;
+config.isDisableServerPostSendCallback = true;
+
+auto message = std::make_shared<ZIMTextMessage>("Meeting room booked.");
+zim->sendMessage(message, peerUserID, ZIMConversationType::ZIM_CONVERSATION_TYPE_PEER,
+                 config, nullptr, sendCallback);
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="Flutter"}
+<CodeGroup>
+```dart title="Example"
+final config = ZIMMessageSendConfig(
+  isDisableServerPreSendCallback: false,
+  isDisableServerPostSendCallback: true,
+);
+final message = ZIMTextMessage(message: 'Meeting room booked.');
+await zim.sendMessage(message, peerUserID, ZIMConversationType.peer, config);
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="Web|RN"}
+<CodeGroup>
+```typescript title="Example"
+async function sendSkippingPostCallback(zim: ZIM, peerUserID: string,
+    message: ZIMMessage, config: ZIMMessageSendConfig,
+    notification: ZIMMessageSendNotification): Promise<ZIMMessageSentResult> {
+  config.isDisableServerPreSendCallback = false;
+  config.isDisableServerPostSendCallback = true;
+  return await zim.sendMessage(message, peerUserID, ZIMConversationType.Peer, config, notification);
+}
+```
+</CodeGroup>
+:::
+
+### Skip callbacks when editing a message
+
+Pass the message and the configured `ZIMMessageEditConfig` object to [editMessage](@editMessage). For supported message types and callbacks, see [Edit messages](./Edit%20messages.mdx).
+
+This example edits a previously sent text message and skips only [Callback on message sent](/zim-server/callbacks/message-sent).
+
+:::if{props.platform=undefined}
+`originalMessage` is the sent `ZIMTextMessage`. Implement `ZIMMessageSentFullCallback` as `editCallback`.
+:::
+
+:::if{props.platform="iOS|mac"}
+`originalMessage` is the sent `ZIMTextMessage`. Implement `ZIMMessageEditedCallback` as `editCallback`.
+:::
+
+:::if{props.platform="window"}
+`originalMessage` is a `std::shared_ptr<ZIMTextMessage>` pointing to the sent text message. Implement `ZIMMessageEditedCallback` as `editCallback`.
+:::
+
+:::if{props.platform="Flutter"}
+`originalMessage` is the sent `ZIMTextMessage`. Call `editMessage` in an asynchronous method.
+:::
+
+:::if{props.platform="Web|RN"}
+Set the `message` field of the original text message to "The meeting has moved to room 302." before passing it as `originalMessage`. Provide your own `notification` handler.
+:::
+
+:::if{props.platform=undefined}
+<CodeGroup>
+```java title="Example"
+originalMessage.message = "The meeting has moved to room 302.";
+ZIMMessageEditConfig editConfig = new ZIMMessageEditConfig();
+editConfig.isDisableServerPreSendCallback = false;
+editConfig.isDisableServerPostSendCallback = true;
+zim.editMessage(originalMessage, editConfig, editCallback);
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="iOS|mac"}
+<CodeGroup>
+```objc title="Example"
+originalMessage.message = @"The meeting has moved to room 302.";
+ZIMMessageEditConfig *editConfig = [[ZIMMessageEditConfig alloc] init];
+editConfig.isDisableServerPreSendCallback = NO;
+editConfig.isDisableServerPostSendCallback = YES;
+[zim editMessage:originalMessage config:editConfig notification:nil callback:editCallback];
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="window"}
+<CodeGroup>
+```cpp title="Example"
+originalMessage->message = "The meeting has moved to room 302.";
+ZIMMessageEditConfig editConfig;
+editConfig.isDisableServerPreSendCallback = false;
+editConfig.isDisableServerPostSendCallback = true;
+zim->editMessage(originalMessage, editConfig, nullptr, editCallback);
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="Flutter"}
+<CodeGroup>
+```dart title="Example"
+originalMessage.message = 'The meeting has moved to room 302.';
+final editConfig = ZIMMessageEditConfig(
+  isDisableServerPreSendCallback: false,
+  isDisableServerPostSendCallback: true,
+);
+await zim.editMessage(originalMessage, editConfig, null);
+```
+</CodeGroup>
+:::
+
+:::if{props.platform="Web|RN"}
+<CodeGroup>
+```typescript title="Example"
+async function editSkippingPostCallback(zim: ZIM, originalMessage: ZIMMessage,
+    notification: ZIMMessageSendNotification): Promise<ZIMMessageEditedResult> {
+  const editConfig: ZIMMessageEditConfig = {
+    isDisableServerPreSendCallback: false,
+    isDisableServerPostSendCallback: true
+  };
+  return await zim.editMessage(originalMessage, editConfig, notification);
+}
+```
+</CodeGroup>
+:::
+
+## Verify the integration
+
+### Sending
+
+Send a new text message that passes moderation for each test.
+
+| Configuration | Expected result |
+| --- | --- |
+| Set both fields to `false`. | Your server receives both callbacks. |
+| Set only `isDisableServerPostSendCallback` to `true`. | The recipient receives the message. Your server receives only [Callback on message not sent yet](/zim-server/callbacks/message-not-sent-yet). |
+| Create a new configuration with both fields set to `false`. | Your server receives both callbacks again. |
+
+**Notes**
+
+- If your server does not receive both callbacks in the first test, check the callback URLs and the message type.
+- If the second message still triggers [Callback on message sent](/zim-server/callbacks/message-sent), confirm that the feature is enabled for your app and that `isDisableServerPostSendCallback` is `true` in the configuration passed to `sendMessage`.
+
+### Editing
+
+1. Edit a text message with both fields set to `false` and record the callbacks after the edit succeeds.
+2. Edit it again with only `isDisableServerPostSendCallback` set to `true`. Compare the records by message ID and operation time.
+
+If the first edit did not trigger [Callback on message sent](/zim-server/callbacks/message-sent), the comparison cannot establish whether the setting worked.
