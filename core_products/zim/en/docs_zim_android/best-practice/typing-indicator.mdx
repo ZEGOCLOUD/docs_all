@@ -1,0 +1,364 @@
+---
+date: "2026-10-10"
+---
+
+# Implement the "Typing" Status Indicator
+---
+
+## Overview
+
+The **typing status indicator** (Typing Indicator) is a key detail that enhances the sense of real-time communication in messaging scenarios. This status indicator lets the message recipient perceive that the other party is composing a message, reducing the anxiety of "waiting for a reply".
+
+Typing status demo:
+
+| Scenario | Expected Behavior |
+|-|-|
+| User A types text | User B immediately sees "the other party is typing…". |
+| User A keeps typing | Keep-alive every 3s, and the indicator keeps showing. |
+| User A stops typing | A stop signal is sent after 1s, and the indicator on user B's side is hidden. |
+| Stop signal lost (weak network) | User B's indicator is automatically hidden after a 10s timeout (key verification item). |
+| History message check | Neither A nor B can see any typing record in the history messages (key verification item). |
+| Conversation list check | The last message in the conversation list is not polluted by typing signals (key verification item). |
+| Offline users | No typing signals are received while offline, and no expired typing signals are received after getting online. |
+| Group chat (small group) | When multiple members are typing, their statuses are displayed separately. |
+
+
+## Message Type Selection
+
+Typing is a **transient status** rather than a message. It does not enter history messages, leaves no data trace, and does not appear in the last-message display of the conversation list.
+Based on this constraint, this solution uses the ZIM **signaling message** ([ZIMCommandMessage](@-ZIMCommandMessage), type = 2).
+
+Signaling messages have the following characteristics:
+- Not storable, naturally leaving no trace. Offline users will not receive expired typing signals after getting online, so no extra handling is needed.
+- Not shown in history messages or the last message of conversations.
+- Support a high sending frequency of 30 times per second.
+- The semantics of not guaranteeing delivery or order perfectly match the transient nature of **typing** (packet loss does not affect the experience).
+- Signaling is unreliable, so a 3s keep-alive heartbeat is used to counter packet loss, prioritizing keep-alive over throttling.
+
+
+<Accordion title="Why not use the custom message type to implement the typing status?" defaultOpen="false">
+
+Using custom messages (type = 200) to carry typing signals. Custom messages are storable messages, which would cause typing signals to enter the history message list and appear in the last-message display of the conversation list. Therefore, when integrating, make sure the message type is type = 2.
+
+**ZIM message type reference**
+
+| Message type | type | Storable as history messages | Rate limit (per client) |
+|-|-|-|-|
+| Signaling message [ZIMCommandMessage](@-ZIMCommandMessage) | 2 | Not storable | 30 times/second (34ms interval) |
+| Barrage message [ZIMBarrageMessage](@-ZIMBarrageMessage) | 20 | Not storable | No limit (room only) |
+| Text message [ZIMTextMessage](@-ZIMTextMessage) | 1 | Storable | 10 times/second (100ms interval) |
+| Custom message [ZIMCustomMessage](@-ZIMCustomMessage) | 200 | Storable | 10 times/second (100ms interval) |
+</Accordion>
+
+
+## Implementation
+
+### Signaling Message Format
+
+The message field of a signaling message is binary data, and the business side needs to serialize it by itself. The message can be represented as a JSON, see the following example:
+
+```json
+// Typing (including keep-alive heartbeat)
+{ "bizType": "typing", "action": "typing", "ts": 1725000000000 }
+// Stop typing
+{ "bizType": "typing", "action": "stop", "ts": 1725000005000 }
+```
+
+| Field | Description |
+|-|-|
+| bizType | Business identifier, fixed as "typing", used to distinguish from other business signaling |
+| action | typing (typing) / stop (stopped) |
+| ts | Timestamp, which the receiving end can use to guard against out-of-order signals (signaling does not guarantee order) |
+
+### Status Handling Strategy
+
+| Strategy | Timing | Description |
+|-|-|-|
+| Send the first signal immediately | When the user types the first character | Ensures the indicator appears quickly |
+| Keep-alive heartbeat | Every 3 seconds during continuous typing | Counters packet loss; even if 1\~2 signals are lost, the next one makes up for it |
+| Stop signal | 1 second after typing stops / input box loses focus / input is cleared | Actively notifies the peer to hide the indicator |
+| Sending throttle | Interval between two sends ≥ 34ms (30 times/second rate limit) | The 3-second keep-alive pace is far below the rate limit, so no extra handling is needed |
+
+<Warning title="Warning">
+Multi-device login filtering: when the same account is logged in on multiple devices, other devices will also receive the account's own typing signals. The receiving end should filter out signaling whose sender is itself (senderUserID is itself).
+</Warning>
+
+
+### UI State Display
+
+| Typing status | Trigger | UI behavior |
+|-|-|-|
+| Hidden | Initial state / action: stop received | No indicator |
+| Showing | action: typing received | Show "the other party is typing…" |
+| Timeout hidden | More than 10 seconds since the last typing signal | Automatically hidden |
+
+<Warning title="Warning">
+Timeout fallback: the stop signal is unreliable signaling. Once lost, the peer's "typing…" indicator would stay forever. A 10-second timeout (far greater than the 3-second keep-alive interval) is set to ensure the typing status does not persist indefinitely.
+</Warning>
+
+## Sample Code
+
+:::if{props.platform=undefined}
+```java
+// Build and send a typing signal (signaling messages are binary and need to be serialized by yourself)
+String payload = "{\"bizType\":\"typing\",\"action\":\"typing\",\"ts\":" + System.currentTimeMillis() + "}";
+ZIMCommandMessage commandMessage = new ZIMCommandMessage();
+commandMessage.message = payload.getBytes();
+
+ZIMMessageSendConfig config = new ZIMMessageSendConfig();
+config.priority = ZIMMessagePriority.LOW;   // Low priority to avoid occupying the send queue of business messages
+
+zim.sendMessage(commandMessage, toUserID, ZIMConversationType.PEER, config, new ZIMMessageSentFullCallback() {
+    @Override
+    public void onMessageAttached(ZIMMessage message) {}
+
+    @Override
+    public void onMessageSent(ZIMMessage message, ZIMError errorInfo) {
+        // Losing a typing signal does not affect the main flow; handle failures silently
+    }
+
+    @Override
+    public void onMediaUploadingProgress(ZIMMediaMessage message, long currentFileSize, long totalFileSize) {}
+
+    @Override
+    public void onMultipleMediaUploadingProgress(ZIMMultipleMessage message, long currentFileSize,
+        long totalFileSize, int messageInfoIndex, long currentIndexFileSize, long totalIndexFileSize) {}
+});
+
+// Receiving end: process signaling messages only, update the UI by action after deserialization, with a 10s timeout fallback
+zim.setEventHandler(new ZIMEventHandler() {
+    @Override
+    public void onMessageReceived(ZIM zim, ZIMMessageReceivedEventResult result) {
+        for (ZIMMessage msg : result.getMessageList()) { // Note: messageList is a private field, use the getter
+            if (msg.getType() != ZIMMessageType.COMMAND) continue;
+            ZIMCommandMessage cmd = (ZIMCommandMessage) msg;
+            String payload = new String(cmd.message, StandardCharsets.UTF_8);
+            // After JSON parsing: action = typing to show, action = stop to hide; get the sender with msg.getSenderUserID()
+        }
+    }
+});
+```
+:::
+
+:::if{props.platform="ios|mac"}
+```objective-c
+// Build and send a typing signal (signaling messages are binary and need to be serialized by yourself)
+NSString *payload = [NSString stringWithFormat:
+    @"{\"bizType\":\"typing\",\"action\":\"typing\",\"ts\":%lld}",
+    (long long)([[NSDate date] timeIntervalSince1970] * 1000)];
+ZIMCommandMessage *commandMessage = [[ZIMCommandMessage alloc] init];
+commandMessage.message = [payload dataUsingEncoding:NSUTF8StringEncoding];
+
+ZIMMessageSendConfig *config = [[ZIMMessageSendConfig alloc] init];
+config.priority = ZIMMessagePriorityLow;   // Low priority
+
+[self.zim sendMessage:commandMessage
+     toConversationID:toUserID
+     conversationType:ZIMConversationTypePeer
+               config:config
+         notification:nil
+             callback:^(ZIMMessage * _Nonnull message, ZIMError * _Nonnull errorInfo) {
+    // Losing a typing signal does not affect the main flow; handle failures silently
+}];
+
+// Receiving end: process signaling messages only, update the UI by action after deserialization, with a 10s timeout fallback
+- (void)zim:(ZIM *)zim messageReceivedWithResult:(ZIMMessageReceivedEventResult *)result {
+    for (ZIMMessage *msg in result.messageList) {
+        if (msg.type != ZIMMessageTypeCommand) continue;
+        ZIMCommandMessage *cmd = (ZIMCommandMessage *)msg;
+        NSString *payload = [[NSString alloc] initWithData:cmd.message encoding:NSUTF8StringEncoding];
+        // After JSON parsing: action = typing to show, action = stop to hide; get the sender with msg.senderUserID
+    }
+}
+```
+
+:::
+
+:::if{props.platform="web"}
+Sender side:
+
+```typescript
+const TYPING_HEARTBEAT = 3000;  // Keep-alive heartbeat interval 3s
+const STOP_DELAY = 1000;        // Delay before judging typing has stopped 1s
+let heartbeatTimer: number | null = null;
+let stopTimer: number | null = null;
+let isSending = false;
+
+// Build and send a typing signal
+function sendTypingSignal(toUserID: string, action: 'typing' | 'stop') {
+  const payload = JSON.stringify({ bizType: 'typing', action, ts: Date.now() });
+  // The signaling message's message field is binary and needs to be serialized by yourself
+  const bytes = new TextEncoder().encode(payload);
+  const commandMessage: ZIMCommandMessage = {
+    type: 2,      // Signaling message: not storable, avoids leaving traces (key point! Do not use type 200 custom messages)
+    message: bytes,
+  };
+  const config: ZIMMessageSendConfig = { priority: 1 }; // Low priority
+  zim.sendMessage(commandMessage, toUserID, 0 /* one-on-one: 0, group: 2, room: 1 */, config)
+    .catch(() => { /* Losing a typing signal does not affect the main flow; handle it silently */ });
+}
+
+// While typing: send the first signal immediately, then keep alive every 3s
+function onUserTyping(toUserID: string) {
+  if (stopTimer) { clearTimeout(stopTimer); stopTimer = null; }
+  if (!isSending) {
+    isSending = true;
+    sendTypingSignal(toUserID, 'typing');            // Send the first signal immediately
+    heartbeatTimer = window.setInterval(() => {
+      sendTypingSignal(toUserID, 'typing');          // 3s keep-alive, countering packet loss
+    }, TYPING_HEARTBEAT);
+  }
+}
+
+// Stop typing: clear the keep-alive, send stop
+function onUserStopTyping(toUserID: string) {
+  if (stopTimer) clearTimeout(stopTimer);
+  stopTimer = window.setTimeout(() => {
+    if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
+    isSending = false;
+    sendTypingSignal(toUserID, 'stop');
+  }, STOP_DELAY);
+}
+
+inputElement.addEventListener('input', () => onUserTyping(toUserID));
+inputElement.addEventListener('blur',  () => onUserStopTyping(toUserID));
+```
+
+Receiver side:
+
+```typescript
+const TYPING_TIMEOUT = 10000;   // 10s timeout fallback
+const timeoutMap = new Map<string, number>();
+
+zim.on('messageReceived', (zim, { messageList }) => {
+  for (const msg of messageList) {
+    if (msg.type !== 2) continue;                  // Process signaling messages only
+    let payload: any;
+    try {
+      payload = JSON.parse(new TextDecoder().decode(msg.message as Uint8Array));
+    } catch { continue; }                          // Not a signaling message of this business, ignore it
+    if (payload.bizType !== 'typing') continue;
+    if (payload.action === 'typing') {
+      showTypingIndicator(msg.senderUserID);
+      resetTimeout(msg.senderUserID);              // Reset the 10s fallback
+    } else if (payload.action === 'stop') {
+      hideTypingIndicator(msg.senderUserID);
+      clearTimeout(timeoutMap.get(msg.senderUserID)!);
+    }
+  }
+});
+
+function resetTimeout(userID: string) {
+  clearTimeout(timeoutMap.get(userID)!);
+  timeoutMap.set(userID, window.setTimeout(() => {
+    hideTypingIndicator(userID);                   // Timeout hide, guarding against lingering indicators caused by stop packet loss
+  }, TYPING_TIMEOUT));
+}
+```
+:::
+
+:::if{props.platform="windows"}
+```c++
+// Build and send a typing signal (signaling messages are binary and need to be serialized by yourself)
+using namespace zim;   // ZIM C++ APIs are in the zim namespace
+
+long long ts = std::chrono::duration_cast<std::chrono::milliseconds>(
+    std::chrono::system_clock::now().time_since_epoch()).count();
+std::string payload = "{\"bizType\":\"typing\",\"action\":\"typing\",\"ts\":" + std::to_string(ts) + "}";
+auto commandMessage = std::make_shared<ZIMCommandMessage>(
+    std::vector<uint8_t>(payload.begin(), payload.end()));
+
+ZIMMessageSendConfig config;
+config.priority = ZIM_MESSAGE_PRIORITY_LOW;   // Low priority to avoid occupying the send queue of business messages
+
+ZIM::getInstance()->sendMessage(commandMessage, toUserID, ZIM_CONVERSATION_TYPE_PEER,
+    config, nullptr, [](std::shared_ptr<ZIMMessage> message, const ZIMError &errorInfo) {
+        // Losing a typing signal does not affect the main flow; handle failures silently
+    });
+
+// Receiving end: process signaling messages only, update the UI by action after deserialization, with a 10s timeout fallback
+class MessageHandler : public ZIMEventHandler {
+  public:
+    void onMessageReceived(ZIM *zim, const ZIMMessageReceivedEventResult &result) override {
+        for (const auto &msg : result.messageList) {
+            if (msg->type != ZIM_MESSAGE_TYPE_COMMAND) continue;
+            auto cmd = std::static_pointer_cast<ZIMCommandMessage>(msg);
+            std::string payload(cmd->message.begin(), cmd->message.end());
+            // After JSON parsing: action = typing to show, action = stop to hide; get the sender with msg->senderUserID
+        }
+    }
+};
+```
+:::
+
+:::if{props.platform="flutter"}
+```dart
+// Requires import 'dart:convert' (jsonEncode / utf8) and 'dart:typed_data' (Uint8List)
+
+// Build and send a typing signal (signaling messages are binary and need to be serialized by yourself)
+final payload = jsonEncode({
+  'bizType': 'typing',
+  'action': 'typing',
+  'ts': DateTime.now().millisecondsSinceEpoch,
+});
+final commandMessage = ZIMCommandMessage(message: Uint8List.fromList(utf8.encode(payload)));
+
+final config = ZIMMessageSendConfig()
+  ..priority = ZIMMessagePriority.low;   // Low priority to avoid occupying the send queue of business messages
+
+ZIM.getInstance()!
+    .sendMessage(commandMessage, toUserID, ZIMConversationType.peer, config)
+    .catchError((_) {});   // Losing a typing signal does not affect the main flow; handle failures silently
+
+// Receiving end: process signaling messages only, update the UI by action after deserialization, with a 10s timeout fallback
+ZIMEventHandler.onMessageReceived = (zim, result) {
+  for (final msg in result.messageList) {
+    if (msg.type != ZIMMessageType.command) continue;
+    final cmd = msg as ZIMCommandMessage;
+    final payload = utf8.decode(cmd.message);
+    // After JSON parsing: action = typing to show, action = stop to hide; get the sender with msg.senderUserID
+  }
+};
+```
+:::
+
+
+## Group Chat Extension
+
+The typing status indicator can also be supported in group chat scenarios. When using it, you are strongly advised to follow these requirements:
+
+1. It is recommended to enable it only in small groups with ≤ 50 members. For large groups, it is recommended to disable it or only show it for "recently active members".
+2. Maintain a separate status for each senderUserID, so you can display "Zhang San and Li Si are typing…" (multiple members typing).
+3. Typing signals are non-storable signaling and do not incur history message storage costs, but they consume the shared signaling rate limit quota. When multiple members type at high frequency, it is recommended to lower the keep-alive frequency (for example, 3s → 5s) or set an independent degradation switch.
+
+<Note title="Note">
+The signaling rate limit quota is shared: the 30 times/second signaling rate limit is a per-client shared quota. If signaling is also used for other business in rooms and group chats, such as microphone on/off and gift sending, typing keep-alive will squeeze that quota. It is recommended to lower the frequency or use an independent degradation switch.
+</Note>
+
+
+## FAQ
+
+<Accordion title="Why can't custom messages be used to implement typing?" defaultOpen="false">
+Custom messages (type = 200) are storable messages, which enter history messages and appear in the last-message display of the conversation list. Typing is a transient status and must use non-storable signaling messages (type = 2).
+
+</Accordion>
+<Accordion title="Signaling messages "do not guarantee delivery". What if typing signals are frequently lost?" defaultOpen="false">
+This is a design trade-off rather than a defect. Losing typing signals does not affect the main flow, and the 3s keep-alive heartbeat reduces the impact. What truly needs a fallback is the "lingering indicator", which is solved by the 10s timeout on the receiving end.
+
+</Accordion>
+<Accordion title="Do signaling messages get written into history messages?" defaultOpen="false">
+No. Signaling messages are not storable, so neither party can find typing records through history message queries. This is also the primary reason for this selection.
+
+</Accordion>
+<Accordion title="Does typing consume history message storage?" defaultOpen="false">
+No. Signaling messages are not storable and do not incur history message storage costs. For the billing rules of unread counts and message volume, refer to the [Pricing](../Introduction/Pricing.mdx).
+
+</Accordion>
+<Accordion title="Can the typing status be synchronized across devices?" defaultOpen="false">
+No synchronization is needed. Typing is a transient status, and each device receives and displays it independently. If you need a persistent status semantics such as "typing", use the user custom status capability ([updateUserCustomStatus](@updateUserCustomStatus), 2.20.0+, with a status length limit of 64 bytes and a rate limit of 1 time/second, which requires the Flagship plan and enabling the user status subscription switch by ZEGO Technical Support) instead of the typing status.
+
+</Accordion>
+<Accordion title="Do large groups (hundreds of members) need typing?" defaultOpen="false">
+Not recommended. Full broadcasting amplifies the signaling volume and creates heavy UI noise. It is recommended to enable it only in groups of ≤ 50 members.
+
+</Accordion>

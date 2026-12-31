@@ -1,0 +1,339 @@
+---
+date: "2026-10-10"
+---
+
+# Handle Call Failures
+---
+
+## Overview
+
+In real-time audio and video call scenarios, when the callee's network is unavailable, the device is offline, or there is no answer for a long time, making the caller wait silently severely damages the user experience.
+This aligns the call interaction experience with the system phone: when the callee is unreachable or the call times out, promptly and clearly give the caller a failure prompt.
+
+Handling call failures demo:
+- When the callee is not online (not logged in, unable to receive the call invitation), the caller quickly gets a "unreachable" prompt.
+- When the callee is logged in but does not answer within the set duration, the caller gets a "no answer" prompt. The two types of failure are expressed separately, both accompanied by system prompt tones.
+
+<Video src="https://doc-media.zego.im/core_products/zim/zh/docs_zim_android_zh/best-practice/call-fail-demo.mp4" />
+
+## Prerequisites
+
+- Both the caller and the callee have integrated the ZIM SDK and completed login, and the call invitation feature is available.
+- SDK version ≥ 2.9.0 (the minimum supported version of the [callUserStateChanged](@callUserStateChanged) callback).
+- Enabling the call connectivity check requires SDK version ≥ 2.15.0 (the version where [enableNotReceivedCheck](@enableNotReceivedCheck) takes effect).
+
+## Implementation
+
+### Design Principles and Prompt Strategy
+
+- **Fast failure feedback**: enable [enableNotReceivedCheck](@enableNotReceivedCheck) to actively confirm the callee's reachability, instead of relying solely on the callee's response packets.
+- **Distinguishable feedback**: three types of failure information—unreachable, no answer, and rejected—avoid semantic confusion (see "Key States and Handling for the Caller" below).
+- State-machine-driven experience: use the transitions of [ZIMCallUserState](@ZIMCallUserState) to uniformly drive the UI and prompts, avoiding confusion between receiving and calling states.
+- Prompt tones aligned with the native experience: a combination of SIT tones (Special Information Tone) and voice announcements, matching users' expectations of system phone failure feedback.
+- Tiered timeout design, covering the two failure scenarios of "unreachable" and "not answering":
+    - Fast failure: the **5-second fast failure** confirms whether the callee has properly received the invitation during the call initiation stage, avoiding meaningless waiting.
+    - Fallback timeout: the scenario where "the callee has received the invitation but does not answer for a long time".
+
+<Accordion title="Key states and handling for the caller" defaultOpen="true">
+
+| Key state | Trigger | Caller behavior |
+|-|-|-|
+| NotYetReceived (9) | 5-second fast failure (configurable to 3 / 4 seconds) | Play the SIT tone + voice prompt "unreachable", end the waiting state |
+| Received (5) | When the callee receives the invitation | Switch the UI to "ringing", keep waiting for an answer |
+| Timeout (6) | When the fallback duration set by timeout expires | Play the SIT tone + voice prompt "no answer" |
+| Rejected (2) | When the callee actively rejects | Prompt "rejected by the other party", distinguished from unreachable |
+
+```mermaid
+sequenceDiagram
+    participant Caller as Caller
+    participant Server as ZIM server
+    participant Callee as Callee
+
+    Caller->>Server: callInvite (enableNotReceivedCheck = true)
+    Server->>Callee: deliver the call invitation (online) / offline push
+
+    alt Three failure branches (messages must be expressed separately)
+        Note over Caller,Callee: Branch 1: the callee does not receive the invitation within 5 seconds (disconnected / not online) -> fast failure
+        Server-->>Caller: NotYetReceived (9) not yet delivered
+        Note over Caller: SIT tone + "The user you are calling is unreachable"
+
+        Note over Caller,Callee: Branch 2: the invitation is delivered (Received 5 ringing) but not answered within 30 seconds -> fallback timeout
+        Server-->>Caller: Timeout (6) answer timeout
+        Note over Caller: SIT tone + "The other party did not answer, please try again later"
+
+        Note over Caller,Callee: Branch 3: the callee actively rejects -> distinguished from unreachable
+        Callee->>Caller: callReject -> Rejected (2)
+        Note over Caller: Prompt "Rejected by the other party"
+    end
+
+    Note over Caller,Callee: Versions 2.14.0 and earlier... (guiding an upgrade or falling back to the fallback timeout is required)
+    
+    Note over Caller,Callee: The 5-second judgment can be configured to 3 / 4 seconds by contacting ZEGO Technical Support | timeout ranges from [1, 600] seconds, default 90<br>After unreachable is determined, callCancel can end the waiting | An offline callee is judged as not delivered:<br>trigger a login as soon as possible after receiving an offline push to avoid misjudgment
+```
+<center>**Call Failure Determination Flow**</center>
+
+</Accordion>
+
+### Call Connectivity Check
+
+The call connectivity check is enabled through the enableNotReceivedCheck parameter of [callInvite](@callInvite) (which belongs to [ZIMCallInviteConfig](@-ZIMCallInviteConfig), with a default value of false).
+When true is passed, this call invitation and subsequent calls will check whether the invitation has been delivered. When the callee does not receive the invitation due to network disconnection, not being online, or other reasons, it is determined as not delivered, and the state changes to notYetReceived; if the callee gets online before the call timeout, the state transitions to received.
+
+Version compatibility: when a client of 2.15.0 or later sends a call invitation with delivery check enabled to a lower-version client (2.14.0 and earlier), the lower version will keep showing the inviting state instead of notYetReceived. If your business requires a consistent experience for all users, guide users to upgrade during release.
+
+<Warning title="Warning">
+**Offline boundary**: when the callee is offline, the offline push notification itself also returns the NotYetReceived state, creating the boundary case where "the callee is actually offline but judged as unreachable". The caller's call to an offline user may fail directly. In this case, if the business side triggers a login (re-registration) as soon as possible after receiving the offline push notification, this misjudgment can be avoided.
+</Warning>
+
+## Sample Code
+
+:::if{props.platform=undefined}
+```java
+// Initiate a call and enable the call connectivity check
+List<String> invitees = new ArrayList<>();
+invitees.add("user02");
+
+ZIMCallInviteConfig config = new ZIMCallInviteConfig();
+config.mode = ZIMCallInvitationMode.GENERAL;   // General mode
+config.timeout = 30;                            // Fallback no-answer timeout, in seconds, range [1, 600], default 90
+config.enableNotReceivedCheck = true;           // Enable the not-delivered check
+
+zim.callInvite(invitees, config, new ZIMCallInvitationSentCallback() {
+    @Override
+    public void onCallInvitationSent(String callID, ZIMCallInvitationSentInfo info, ZIMError errorInfo) {
+        // callID uniquely identifies this call; subsequent cancel / accept / reject all use this ID
+    }
+});
+
+// Listen for the callee's state and drive the UI
+zim.setEventHandler(new ZIMEventHandler() {
+    @Override
+    public void onCallUserStateChanged(ZIM zim, ZIMCallUserStateChangeInfo info, String callID) {
+        for (ZIMCallUserInfo userInfo : info.callUserList) {
+            switch (userInfo.state) {
+                case NOT_YET_RECEIVED:   // The callee did not receive the invitation within 5 seconds, fast failure
+                    playSIT();
+                    showTip("The user you are calling is unreachable");
+                    break;
+                case RECEIVED:           // The callee has received the invitation, enter ringing wait
+                    setCallStatus("ringing");
+                    break;
+                case TIMEOUT:            // The callee received the invitation but did not answer before timeout
+                    playSIT();
+                    showTip("The other party did not answer, please try again later");
+                    break;
+                case REJECTED:           // The callee actively rejected
+                    playSIT();
+                    showTip("Rejected by the other party");
+                    break;
+            }
+        }
+    }
+});
+```
+
+:::
+
+
+:::if{props.platform="ios|mac"}
+```objective-c
+// Initiate a call and enable the call connectivity check
+NSMutableArray<NSString *> *invitees = [NSMutableArray arrayWithObject:@"user02"];
+ZIMCallInviteConfig *config = [[ZIMCallInviteConfig alloc] init];
+config.mode = ZIMCallInvitationModeGeneral;    // General mode
+config.timeout = 30;                            // Fallback no-answer timeout, in seconds, range [1, 600], default 90
+config.enableNotReceivedCheck = true;           // Enable the not-delivered check
+
+[[ZIM getInstance] callInvite:invitees config:config callback:^(NSString * _Nonnull callID,
+        ZIMCallInvitationSentInfo * _Nonnull info, ZIMError * _Nonnull errorInfo) {
+    // callID uniquely identifies this call
+}];
+
+// Listen for the callee's state and drive the UI
+- (void)zim:(ZIM *)zim callUserStateChanged:(ZIMCallUserStateChangeInfo *)info callID:(NSString *)callID {
+    for (ZIMCallUserInfo *userInfo in info.callUserList) {
+        switch (userInfo.state) {
+            case ZIMCallUserStateNotYetReceived:   // The callee did not receive the invitation within 5 seconds, fast failure
+                [self playSIT];
+                [self showTip:@"The user you are calling is unreachable"];
+                break;
+            case ZIMCallUserStateReceived:         // The callee has received the invitation, enter ringing wait
+                [self setCallStatus:@"ringing"];
+                break;
+            case ZIMCallUserStateTimeout:          // The callee received the invitation but did not answer before timeout
+                [self playSIT];
+                [self showTip:@"The other party did not answer, please try again later"];
+                break;
+            case ZIMCallUserStateRejected:         // The callee actively rejected
+                [self playSIT];
+                [self showTip:@"Rejected by the other party"];
+                break;
+            default:
+                break;
+        }
+    }
+}
+```
+
+:::
+
+
+:::if{props.platform="web"}
+
+```typescript
+// Initiate a call and enable the call connectivity check
+const invitees = ['user02'];
+const config: ZIMCallInviteConfig = {
+  mode: 0,                        // General mode
+  timeout: 30,                    // Fallback no-answer timeout, in seconds, range [1, 600], default 90
+  enableNotReceivedCheck: true,   // Enable the not-delivered check, effective on 2.15.0 and later
+  extendedData: '',
+};
+zim.callInvite(invitees, config)
+  .then((res: ZIMCallInvitationSentResult) => {
+    const callID = res.callID;    // Subsequent cancel / accept / reject all use this ID
+  })
+  .catch((err: ZIMError) => { /* Handle initiation failure */ });
+
+// Listen for the callee's state and drive the UI
+zim.on('callUserStateChanged', (zim: ZIM, data: ZIMCallUserStateChangedEventResult) => {
+  if (data.callID !== currentCallID) return;
+  data.callUserList.forEach((userInfo) => {
+    switch (userInfo.state) {
+      case 9: // NotYetReceived: the callee did not receive the invitation within 5 seconds, fast failure
+        playSIT();
+        showTip('The user you are calling is unreachable');
+        break;
+      case 5: // Received: the callee has received the invitation, enter ringing wait
+        setCallStatus('ringing');
+        break;
+      case 6: // Timeout: the callee received the invitation but did not answer before timeout
+        playSIT();
+        showTip('The other party did not answer, please try again later');
+        break;
+      case 2: // Rejected: the callee actively rejected
+        playSIT();
+        showTip('Rejected by the other party');
+        break;
+    }
+  });
+});
+```
+
+:::
+
+:::if{props.platform="windows"}
+```cpp
+// Initiate a call and enable the not-received check
+using namespace zim;   // ZIM C++ APIs are in the zim namespace
+
+std::vector<std::string> invitees = {"user02"};
+
+ZIMCallInviteConfig config;
+config.mode = ZIM_CALL_INVITATION_MODE_GENERAL;   // General mode
+config.timeout = 30;                               // Fallback no-answer timeout, in seconds, range [1, 600], default 90
+config.enableNotReceivedCheck = true;              // Enable the not-delivered check
+
+ZIM::getInstance()->callInvite(invitees, config,
+    [](const std::string &callID, const ZIMCallInvitationSentInfo &info, const ZIMError &errorInfo) {
+        // callID uniquely identifies this call; subsequent cancel / accept / reject all use this ID
+    });
+
+// Listen for the callee's state and drive the UI: inherit ZIMEventHandler, override the callback, and register it with the ZIM instance
+class CallStateHandler : public ZIMEventHandler {
+public:
+    void onCallUserStateChanged(ZIM *zim, const ZIMCallUserStateChangeInfo &info,
+                                const std::string &callID) override {
+        for (const auto &userInfo : info.callUserList) {
+            switch (userInfo.state) {
+                case ZIM_CALL_USER_STATE_NOT_YET_RECEIVED:  // The callee did not receive the invitation within 5 seconds, fast failure
+                    PlaySIT();
+                    ShowTip(L"The user you are calling is unreachable");
+                    break;
+                case ZIM_CALL_USER_STATE_RECEIVED:          // The callee has received the invitation, enter ringing wait
+                    SetCallStatus(L"ringing");
+                    break;
+                case ZIM_CALL_USER_STATE_TIMEOUT:           // The callee received the invitation but did not answer before timeout
+                    PlaySIT();
+                    ShowTip(L"The other party did not answer, please try again later");
+                    break;
+                case ZIM_CALL_USER_STATE_REJECTED:          // The callee actively rejected
+                    PlaySIT();
+                    ShowTip(L"Rejected by the other party");
+                    break;
+                default:
+                    break;
+            }
+        }
+    }
+};
+
+ZIM::getInstance()->setEventHandler(std::make_shared<CallStateHandler>());
+```
+:::
+
+:::if{props.platform="flutter"}
+```dart
+// Initiate a call and enable the not-received check
+final invitees = ['user02'];
+final config = ZIMCallInviteConfig()
+  ..mode = ZIMCallInvitationMode.general   // General mode
+  ..timeout = 30                           // Fallback no-answer timeout, in seconds, range [1, 600], default 90
+  ..enableNotReceivedCheck = true;         // Enable the not-delivered check
+
+ZIM.getInstance()!.callInvite(invitees, config).then((ZIMCallInvitationSentResult result) {
+  final callID = result.callID;  // Subsequent cancel / accept / reject all use this ID
+}).catchError((onError) {
+  // Handle initiation failure
+});
+
+// Listen for the callee's state and drive the UI
+ZIMEventHandler.onCallUserStateChanged = (ZIM zim, ZIMCallUserStateChangeInfo info, String callID) {
+  if (callID != currentCallID) return;
+  for (final userInfo in info.callUserList) {
+    switch (userInfo.state) {
+      case ZIMCallUserState.notYetReceived:  // The callee did not receive the invitation within 5 seconds, fast failure
+        playSIT();
+        showTip('The user you are calling is unreachable');
+        break;
+      case ZIMCallUserState.received:        // The callee has received the invitation, enter ringing wait
+        setCallStatus('ringing');
+        break;
+      case ZIMCallUserState.timeout:         // The callee received the invitation but did not answer before timeout
+        playSIT();
+        showTip('The other party did not answer, please try again later');
+        break;
+      case ZIMCallUserState.rejected:        // The callee actively rejected
+        playSIT();
+        showTip('Rejected by the other party');
+        break;
+      default:
+        break;
+    }
+  }
+};
+```
+:::
+
+## FAQ
+
+<Accordion title="Why does the caller receive notYetReceived even though the callee is clearly online?" defaultOpen="false">
+The most common cause is the difference between the push channel and the real-time channel—when the callee's app is offline or reclaimed by the system, the delivery check cannot get a response within the determination window. Follow the offline boundary workaround in the "Call Connectivity Check" section to do a re-login fallback, and confirm that the push registration status on the callee's side is normal.
+
+</Accordion>
+<Accordion title="Can the 5-second fast failure determination duration be changed?" defaultOpen="false">
+Yes. The default is 5 seconds, and it can be configured to 3 or 4 seconds by contacting ZEGO Technical Support. It is recommended not to set it too short, otherwise normal calls on weak networks would also be misjudged.
+
+</Accordion>
+<Accordion title="What is a suitable value for timeout?" defaultOpen="false">
+The range is [1, 600] seconds, with a default of 90 seconds. To align with the system phone experience, 30 - 60 seconds is recommended; if your business leans toward "message / asynchronous" forms, it can be extended appropriately.
+
+</Accordion>
+<Accordion title="What if lower-version clients cannot see notYetReceived?" defaultOpen="false">
+Callees on versions 2.14.0 and earlier will keep showing inviting. You need to upgrade during release, or use the fallback timeout logic on lower versions.
+
+</Accordion>
+<Accordion title="Does this apply to multi-person call scenarios?" defaultOpen="false">
+Yes. callUserStateChanged returns the list of all members whose states have changed in this call. The caller needs to judge each member individually; in multi-person scenarios, handle each member's state separately.
+
+</Accordion>

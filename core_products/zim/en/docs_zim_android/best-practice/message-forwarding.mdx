@@ -1,0 +1,333 @@
+---
+date: "2026-10-10"
+---
+
+# Message Forwarding
+---
+
+## Overview
+
+Message forwarding is a fundamental and frequently used capability in in-app chat, including two forwarding modes:
+- **Forward one by one**: directly forward one or more messages to the target conversation.
+- **Forward as a combined message**: pack multiple messages into one combined message and forward it to the target conversation. The recipient can tap it to view the sub-messages.
+
+Message forwarding supports both one-on-one and group conversations. Forwarding one by one requires ZIM SDK 2.0.0 or later, and forwarding as a combined message requires ZIM SDK 2.14.0 or later.
+
+Message forwarding demo:
+
+| Scenario | Expected Behavior |
+|-|-|
+| Forward 50 messages one by one | All succeed with no rate limit errors (scheduled at 150ms intervals) |
+| The forwarding list contains failed messages | Failed messages are skipped / cause errors, and the rest are forwarded normally |
+| Forward 12 messages as a combined message | The recipient receives 1 combined message, which can be expanded to show 12 sub-messages |
+| Recipient SDK 2.0\~2.14 | Can receive the combined message, whose type shows as unknown and needs business-layer degradation handling |
+| The combined list contains signaling / barrage messages | Sending is rejected or filtered as described in the documentation |
+| Message order after forwarding | New messages are sorted to the end of the target conversation by delivery time |
+| The combined message carries a message receipt | The receipt chain flows normally |
+
+## Implementation
+
+### Forward One by One
+
+Forwarding one by one is essentially "reusing the original message object and sending it again": get the original message object through [queryHistoryMessage](@queryHistoryMessage) and pass it into [sendMessage]. When forwarding rich media messages (images, files, audio, and video) in the original message object one by one, the **rich media URL of the original message is reused** (referencing the original file), so they will not be uploaded again and will not consume an additional copy of rich media storage.
+
+<Warning title="Warning">
+**Sending rate limit**: regular messages such as text messages are limited to 10 times per second per client (100ms interval). Batch forwarding without control will trigger the rate limit and cause some messages to fail. An interval of **150ms** per message is recommended (leaving margin above 100ms), with an "interval scheduling + failure retry" strategy.
+</Warning>
+
+### Forward as a Combined Message
+
+Forwarding as a combined message packs multiple messages into one combined message. Combined messages have the following characteristics:
+- Combined messages support nesting; a combined message can contain other combined messages, which can be fetched layer by layer by calling [queryCombineMessageDetail](@queryCombineMessageDetail).
+- There is no size limit for combined messages, but for extremely large combined messages, it is recommended to split them at the product layer to ensure rendering performance and viewing experience when the client expands them.
+- Combined messages do not support combining signaling, barrage, revoke, or system messages, nor messages that failed to be sent. These messages must be filtered out before constructing a combined message.
+- Combined messages support carrying message receipts, so the read chain of the forwarded content is not interrupted by the combined message.
+
+<Warning title="Warning">
+- The title of a combined message has a default maximum of 20 bytes, and the summary has a default maximum of 100 bytes. To adjust these limits, contact ZEGO Technical Support.
+- Recipients with SDK versions in the [2.0.0, 2.14.0) range can receive combined messages, but the type is displayed as unknown and the content cannot be accessed; SDKs of 1.x versions cannot receive combined messages.
+</Warning>
+
+### Message Semantics After Forwarding
+
+- Forwarding produces a **brand-new message**: with a new message ID and a new timestamp, it is no longer associated with the original message. If you need the "quote the original" semantics, use the message reply capability.
+- The message is sorted to the end of the target conversation by delivery time, without preserving the sending order of the original message.
+- The read / unread state and receipt state of the original message are not inherited; the receipt of the new message is recalculated based on the target conversation.
+- If the original message is revoked or deleted, the forwarded messages are not affected; the product of combined forwarding is an independent message, and the later revocation / deletion of the original message does not affect the display of sub-messages either.
+
+## Integration Best Practices
+
+- **Validate before forwarding**: before combined forwarding, filter out unsupported message types (signaling / barrage / revoke / system / failed messages) to avoid send errors.
+- **Rate limit scheduling**: when forwarding one by one, be sure to control the call interval (150ms recommended); use "interval scheduling + failure retry" for batch forwarding, and do not call [sendMessage](@sendMessage) back-to-back.
+- **Failure retry**: when a single forwarding fails, record the failure list and support retry, so users do not perceive "forwarded messages are missing".
+- **Version compatibility hints**: the recipient of a combined message needs ≥ 2.14.0 to view the content properly; the business side should show degradation hints on lower-version clients.
+- **Pull on demand on the receiving end**: the receive callback only carries the title / summary / combined message ID; the sub-message content must be fetched through [queryCombineMessageDetail](@queryCombineMessageDetail); nested combined messages require multiple pulls layer by layer.
+- **Prefer combined forwarding for large batches**: combined forwarding packs multiple messages into one message for transmission, so it is preferred for large-batch scenarios; there is no size limit for the combined message body, but extremely large combined messages should be split at the product layer.
+
+## Sample Code
+
+:::if{props.platform=undefined}
+```java
+// 1. Get the messages to forward from history messages (paginated example)
+ArrayList<ZIMMessage> messageList = new ArrayList<>();
+ZIMMessageQueryConfig queryConfig = new ZIMMessageQueryConfig();
+queryConfig.nextMessage = null;      // Pass null for the first fetch; pass the last message of the previous page for subsequent fetches
+queryConfig.count = 30;
+queryConfig.reverse = true;
+zim.queryHistoryMessage(conversationID, ZIMConversationType.PEER, queryConfig,
+    new ZIMMessageQueriedCallback() {
+        @Override
+        public void onMessageQueried(String conversationID, ZIMConversationType conversationType,
+            ArrayList<ZIMMessage> list, ZIMError errorInfo) {
+            messageList.addAll(list);
+        }
+    });
+
+// 2. Forward one by one: reuse the original message object and send it again, with an interval ≥ 150ms per message to avoid triggering the 100ms rate limit
+// Note: sendMessage is an asynchronous callback; schedule the next message based on completion (the example uses recursive Handler calls); do not sleep on the main thread
+private void forwardOneByOne(List<ZIMMessage> list, int index) {
+    if (index >= list.size()) return;
+    zim.sendMessage(list.get(index), toConversationID, conversationType, config,
+        new ZIMMessageSentFullCallback() {
+            @Override public void onMessageAttached(ZIMMessage message) {}
+
+            @Override public void onMessageSent(ZIMMessage message, ZIMError errorInfo) {
+                // Single failure: record and continue; finally aggregate the failure list for retry
+            }
+
+            @Override public void onMediaUploadingProgress(ZIMMediaMessage message,
+                long currentFileSize, long totalFileSize) {}
+
+            @Override public void onMultipleMediaUploadingProgress(ZIMMultipleMessage message,
+                long currentFileSize, long totalFileSize, int messageInfoIndex,
+                long currentIndexFileSize, long totalIndexFileSize) {}
+        });
+    new Handler(Looper.getMainLooper()).postDelayed(() -> forwardOneByOne(list, index + 1), 150);
+}
+
+// 3. Forward as a combined message: construct the combined message body (2.14.0+ required for sending and viewing)
+ZIMCombineMessage combineMessage = new ZIMCombineMessage("Title", "Summary", messageList);
+zim.sendMessage(combineMessage, toConversationID, conversationType, config,
+    new ZIMMessageSentFullCallback() {
+        @Override public void onMessageAttached(ZIMMessage message) {}
+
+        @Override public void onMessageSent(ZIMMessage message, ZIMError errorInfo) {}
+
+        @Override public void onMediaUploadingProgress(ZIMMediaMessage message,
+            long currentFileSize, long totalFileSize) {}
+
+        @Override public void onMultipleMediaUploadingProgress(ZIMMultipleMessage message,
+            long currentFileSize, long totalFileSize, int messageInfoIndex,
+            long currentIndexFileSize, long totalIndexFileSize) {}
+    });
+
+// 4. The recipient views the combined message details (the callback only returns the title, summary, and combined message ID)
+zim.queryCombineMessageDetail(combineMessage, new ZIMCombineMessageDetailQueriedCallback() {
+    @Override
+    public void onCombineMessageDetailQueried(ZIMCombineMessage message, ZIMError error) {
+        // Sub-messages are in the messageList of the message in the callback; nested combined messages require calling this API again to fetch layer by layer
+    }
+});
+```
+
+:::
+
+
+:::if{props.platform="ios|mac"}
+```objective-c
+// 1. Get the messages to forward from history messages (paginated example)
+NSMutableArray<ZIMMessage *> *messageList = [NSMutableArray array];
+ZIMMessageQueryConfig *queryConfig = [[ZIMMessageQueryConfig alloc] init];
+queryConfig.nextMessage = nil;       // Pass nil for the first fetch; pass the first message of the previous page for subsequent fetches
+queryConfig.count = 20;
+queryConfig.reverse = YES;
+[zim queryHistoryMessageByConversationID:conversationID
+                       conversationType:conversationType
+                                 config:queryConfig
+                               callback:^(NSArray<ZIMMessage *> * _Nonnull list, ZIMError * _Nonnull errorInfo) {
+    [messageList addObjectsFromArray:list];
+}];
+
+// 2. Forward one by one: reuse the original message object and send it again, with an interval ≥ 150ms per message to avoid triggering the 100ms rate limit
+// Note: sendMessage is an asynchronous callback; schedule the next message based on completion (the example uses recursive dispatch_after); do not sleep on the main thread
+- (void)forwardOneByOneWithMessageList:(NSArray<ZIMMessage *> *)messageList index:(NSUInteger)index {
+    if (index >= messageList.count) return;
+    [self.zim sendMessage:messageList[index] toConversationID:toConversationID conversationType:conversationType
+        config:config notification:nil callback:^(ZIMMessage * _Nonnull message, ZIMError * _Nonnull errorInfo) {}];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [self forwardOneByOneWithMessageList:messageList index:index + 1];
+    });
+}
+
+// 3. Forward as a combined message: construct the combined message body (2.14.0+ required for sending and viewing)
+ZIMCombineMessage *combineMessage = [[ZIMCombineMessage alloc] initWithTitle:@"Title" summary:@"Summary" messageList:messageList];
+[self.zim sendMessage:combineMessage toConversationID:toConversationID conversationType:conversationType
+    config:config notification:nil callback:^(ZIMMessage * _Nonnull message, ZIMError * _Nonnull errorInfo) {}];
+
+// 4. The recipient views the combined message details (the callback only returns the title, summary, and combined message ID)
+[zim queryCombineMessageDetailByMessage:combineMessage callback:^(ZIMCombineMessage * _Nonnull message, ZIMError * _Nonnull errorInfo) {
+    // Sub-messages are in the messageList of the message in the callback; nested combined messages require calling this API again to fetch layer by layer
+}];
+```
+
+:::
+
+
+:::if{props.platform="web"}
+```typescript
+// Forward one by one: 150ms interval per message to avoid triggering the 100ms rate limit
+async function forwardOneByOne(messageList: ZIMMessage[], toConversationID: string, conversationType: number) {
+  for (const msg of messageList) {
+    const config: ZIMMessageSendConfig = { priority: 1 };
+    try {
+      await zim.sendMessage(msg, toConversationID, conversationType, config);
+      await sleep(150); // Recommended interval: 150ms
+    } catch (err) {
+      // Single failure: record and continue; finally aggregate the failure list for retry
+    }
+  }
+}
+
+// Forward as a combined message: construct the combined message body (type = 100, 2.14.0+ required)
+const combineMsg: ZIMCombineMessage = {
+  type: 100,
+  title: 'Chat history',
+  summary: `${messageList.length} messages in total`,
+  messageList,
+};
+zim.sendMessage(combineMsg, toConversationID, conversationType, config, notification)
+  .then(() => { /* Sent successfully */ })
+  .catch((err: ZIMError) => { /* Send failed */ });
+
+// The recipient views the combined message details (the callback only returns the title, summary, and combined message ID)
+zim.on('messageReceived', (zim, { messageList }) => {
+  for (const msg of messageList) {
+    if (msg.type === 100) {
+      zim.queryCombineMessageDetail(msg)
+        .then((res) => {
+          // Sub-messages are in res.message.messageList; rich media sub-messages can be downloaded by calling downloadMediaFile
+          // Nested combined messages require calling this API again to fetch layer by layer
+        });
+    }
+  }
+});
+```
+
+:::
+
+
+:::if{props.platform="windows"}
+```cpp
+// 1. Get the messages to forward from history messages (paginated example)
+using namespace zim;   // ZIM C++ APIs are in the zim namespace
+
+std::vector<std::shared_ptr<ZIMMessage>> messageList;
+ZIMMessageQueryConfig queryConfig;
+queryConfig.nextMessage = nullptr;   // Pass nullptr for the first fetch; pass the last message of the previous page for subsequent fetches
+queryConfig.count = 30;
+queryConfig.reverse = true;
+ZIM::getInstance()->queryHistoryMessage(conversationID, ZIM_CONVERSATION_TYPE_PEER, queryConfig,
+    [&](const std::string &conversationID, ZIMConversationType conversationType,
+        const std::vector<std::shared_ptr<ZIMMessage>> &list, const ZIMError &errorInfo) {
+        messageList = list;   // The business side holds the list of messages to forward
+    });
+
+// 2. Forward one by one: reuse the original message object and send it again, with an interval ≥ 150ms per message to avoid triggering the 100ms rate limit
+// Note: sendMessage is an asynchronous callback; schedule the next message based on completion (the example uses recursive timer calls); do not sleep on the calling thread
+void ForwardOneByOne(const std::vector<std::shared_ptr<ZIMMessage>> &list, size_t index) {
+    if (index >= list.size()) return;
+    ZIM::getInstance()->sendMessage(list[index], toConversationID, conversationType,
+        config, nullptr, [](std::shared_ptr<ZIMMessage> message, const ZIMError &errorInfo) {
+            // Single failure: record and continue; finally aggregate the failure list for retry
+        });
+    // Schedule the next message after 150ms (asynchronous timer); do not block the calling thread
+}
+
+// 3. Forward as a combined message: construct the combined message body (2.14.0+ required for sending and viewing)
+auto combineMessage = std::make_shared<ZIMCombineMessage>("Title", "Summary", messageList);
+ZIM::getInstance()->sendMessage(combineMessage, toConversationID, conversationType, config,
+    nullptr, [](std::shared_ptr<ZIMMessage> message, const ZIMError &errorInfo) {});
+
+// 4. The recipient views the combined message details (the callback only returns the title, summary, and combined message ID)
+ZIM::getInstance()->queryCombineMessageDetail(combineMessage,
+    [](std::shared_ptr<ZIMCombineMessage> message, const ZIMError &errorInfo) {
+        // Sub-messages are in the messageList of the message in the callback; nested combined messages require calling this API again to fetch layer by layer
+    });
+```
+:::
+
+:::if{props.platform="flutter"}
+```dart
+// 1. Get the messages to forward from history messages (paginated example)
+final queryConfig = ZIMMessageQueryConfig()
+  ..nextMessage = null    // Pass null for the first fetch; pass the last message of the previous page for subsequent fetches
+  ..count = 30
+  ..reverse = true;
+final queried = await ZIM.getInstance()!
+    .queryHistoryMessage(conversationID, ZIMConversationType.peer, queryConfig);
+final messageList = queried.messageList;
+
+// 2. Forward one by one: reuse the original message object and send it again, with an interval ≥ 150ms per message to avoid triggering the 100ms rate limit
+Future<void> forwardOneByOne(List<ZIMMessage> list, String toConversationID,
+    ZIMConversationType conversationType, ZIMMessageSendConfig config) async {
+  for (final msg in list) {
+    try {
+      await ZIM.getInstance()!.sendMessage(msg, toConversationID, conversationType, config);
+      await Future<void>.delayed(const Duration(milliseconds: 150));   // Recommended interval: 150ms
+    } catch (e) {
+      // Single failure: record and continue; finally aggregate the failure list for retry
+    }
+  }
+}
+
+// 3. Forward as a combined message: construct the combined message body (2.14.0+ required for sending and viewing)
+final combineMessage = ZIMCombineMessage(
+  title: 'Chat history',
+  summary: '${messageList.length} messages in total',
+  messageList: messageList,
+);
+ZIM.getInstance()!.sendMessage(combineMessage, toConversationID, conversationType, config);
+
+// 4. The recipient views the combined message details (the callback only returns the title, summary, and combined message ID)
+ZIMEventHandler.onMessageReceived = (zim, result) {
+  for (final msg in result.messageList) {
+    if (msg.type == ZIMMessageType.combine) {
+      ZIM.getInstance()!.queryCombineMessageDetail(msg as ZIMCombineMessage).then((res) {
+        // Sub-messages are in res.message.messageList; nested combined messages require calling this API again to fetch layer by layer
+      });
+    }
+  }
+};
+```
+:::
+
+## FAQ
+
+<Accordion title="Does forwarding one by one change the ID of the original message?" defaultOpen="false">
+Yes. Forwarding is essentially resending: it generates a new message ID and timestamp, and the original message remains unchanged. A forwarded message cannot be automatically associated with the original text. If you need the "quote the original" semantics, use the message reply capability.
+
+</Accordion>
+<Accordion title="If the original message is revoked after forwarding, is the forwarded one still there?" defaultOpen="false">
+Yes. Forwarding produces an independent new message; revoking the original message does not affect the forwarded messages. The same applies to combined forwarding, where the display of sub-messages is not affected.
+
+</Accordion>
+<Accordion title="Can sub-messages in a combined message be forwarded one by one again?" defaultOpen="false">
+Yes. After getting the sub-message objects through queryCombineMessageDetail, you can forward them one by one again as regular messages.
+
+</Accordion>
+<Accordion title="Is there a size limit for combined messages?" defaultOpen="false">
+Combined messages (type = 100) have no size limit. However, for extremely large combined messages (for example, hundreds of messages), it is still recommended to split them at the product layer, balancing the expansion performance on the receiving end and the query experience of [queryCombineMessageDetail](@queryCombineMessageDetail).
+
+</Accordion>
+<Accordion title="Why do my one-by-one forwardings often fail?" defaultOpen="false">
+The most common cause is calling [sendMessage](@sendMessage) back-to-back, which triggers the 100ms rate limit. Switch to interval scheduling (150ms recommended) and add failure retries.
+
+</Accordion>
+<Accordion title="Can combined messages carry read receipts?" defaultOpen="false">
+Yes. Combined messages support carrying receipts. You can set hasReceipt as needed when sending a combined message, and the "read" chain of the forwarded content is not interrupted by the combined message.
+
+</Accordion>
+<Accordion title="Does forwarding rich media messages one by one re-upload the files?" defaultOpen="false">
+No. Forwarding one by one reuses the rich media URL of the original message (referencing the original file), without re-uploading or consuming an additional copy of rich media storage.
+
+</Accordion>

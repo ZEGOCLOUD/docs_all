@@ -1,0 +1,742 @@
+---
+date: "2026-11-09"
+---
+
+import { getPlatformData } from "/snippets/utils-content-parser.js"
+
+
+export const deleteAllMessageMap = {
+  "default":<a href="@deleteAllMessage" target="_blank">deleteAllMessage</a>,
+  "ios,mac":<a href="@deleteAllMessageByConversationID" target="_blank">deleteAllMessageByConversationID</a>,
+}
+
+export const deleteAllConversationMessagesMap = {
+  "default":<a href="@deleteAllConversationMessages" target="_blank">deleteAllConversationMessages</a>,
+  "ios,mac":<a href="@deleteAllConversationMessagesWithConfig" target="_blank">deleteAllConversationMessagesWithConfig</a>,
+}
+
+export const queryGroupMemberInfoMap = {
+  "default":<a href="@queryGroupMemberInfo" target="_blank">queryGroupMemberInfo</a>,
+  "ios,mac":<a href="@queryGroupMemberInfoByUserID" target="_blank">queryGroupMemberInfoByUserID</a>,
+}
+
+
+# Message Deletion
+---
+
+## Overview
+
+The ZIM SDK supports deleting specified messages, clearing messages of a specified conversation, and clearing messages of all conversations of the current account. It is suitable for chat history cleanup, privacy protection, and group content governance.
+
+When integrating, you need to determine separately **which messages to delete** and **for whom it takes effect**: regular deletion only affects the current account; deleting for everyone will synchronously remove messages from the records of other members in the conversation, without leaving a revocation notice.
+
+| Business requirement | Recommended approach |
+| --- | --- |
+| Only clean up the chat history on the current device | Delete local records, keeping server records |
+| Clean up this account's records and sync to other online devices | Delete server records at the same time, without enabling delete-for-everyone |
+| Clean up violating content in a group so other members can no longer see it | Filter messages by permission and validity period, then delete for everyone |
+| Clear this account's history messages | Clear messages of specified conversations or all conversations; the conversations themselves are kept |
+
+## Prerequisites and Scope
+
+- The ZIM SDK has been integrated and logged in as described in [Quick Start](../Send%20and%20receive%20messages.mdx).
+- **One-on-one and group chats** are supported; message deletion for room and channel conversations is not supported yet.
+- Deleting specified messages and clearing messages of a specified conversation are basic capabilities; clearing messages of all conversations requires **2.14.0 or later**; initiating delete-for-everyone requires **3.2.0 or later**.
+- Before deleting for everyone in a group chat, you need to determine the permission based on the group roles of the operator and the message sender, and check the message validity period.
+
+## Implementation
+
+### Select the Deletion Scope
+
+| API | Deletion scope | Supports delete-for-everyone |
+| --- | --- | --- |
+| [deleteMessages](@deleteMessages) | One or a batch of messages in a specified conversation | Supported |
+| {getPlatformData(props,deleteAllMessageMap)} | All messages of a specified conversation | Not supported |
+| {getPlatformData(props,deleteAllConversationMessagesMap)} | All messages of all one-on-one and group conversations under this account | Not supported |
+
+These three APIs only delete messages, not conversations. To also remove conversation list items, refer to [Delete conversations](../Guides/Conversation/Delete%20conversations.mdx).
+
+### Configure the Affected Scope
+
+Configure the deletion behavior through [ZIMMessageDeleteConfig](@-ZIMMessageDeleteConfig):
+
+| Field | Default value | Effect |
+| --- | --- | --- |
+| isAlsoDeleteServerMessage | true | Whether to delete server records at the same time. When set to true, the deletion event will be synced to other online devices of this account |
+| isAlsoDeleteForEveryone | false | Whether to delete the specified messages for everyone in the conversation. Only supported by `deleteMessages`, and server deletion must be enabled at the same time |
+
+The combination meanings of the two configurations are as follows. It is recommended that the business side assign values explicitly instead of relying on defaults:
+
+| isAlsoDeleteServerMessage | isAlsoDeleteForEveryone | Effective scope |
+| --- | --- | --- |
+| false | false | Only delete local records on the current device; server records are kept |
+| true | false | Delete this account's local and server records, synced to other online devices of this account; other accounts are not affected |
+| true | true | Delete the specified messages for everyone in the conversation, subject to permissions, validity periods, and batch limits |
+| false | true | Invalid combination; returns a parameter error |
+
+### Conditions for Delete-for-Everyone
+
+**Validity period**
+
+The validity period is calculated from the message send time, defaults to **24 hours**, and can be configured up to **7 days**. To adjust it, contact ZEGO Technical Support.
+
+The business side can use the difference between the message `timestamp` and the current time to pre-check whether the entry is available. The pre-check threshold should match the actual configuration and must not always be hardcoded to the default value; misjudgments caused by device time or permission changes should still defer to the API result.
+
+**Operating permissions**
+
+| Operator | Messages that can be deleted for everyone |
+| --- | --- |
+| One-on-one chat user | Messages sent by themselves |
+| Group regular member | Messages sent by themselves |
+| Group admin | Messages sent by themselves and regular members |
+| Group owner | Messages sent by themselves, admins, and regular members |
+
+In group chat scenarios, use {getPlatformData(props,queryGroupMemberInfoMap)} to query the roles of the operator and the message sender to control the deletion entry. For group targeted messages, only the targeted members will receive the deletion notification.
+
+**Batch limit**
+
+A single call accepts at most **100** messages. Delete-for-everyone uses **whole-batch** semantics: as long as one message in the batch exceeds the validity period or the operator lacks permission, the entire batch fails, and the other valid messages will not be deleted either.
+
+Therefore, filter by conversation, permission, and validity period first, then submit the qualified messages in batches; do not mix undeletable messages into a batch.
+
+### Handle Deletion Results and UI Synchronization
+
+| Event or scenario | Client handling |
+| --- | --- |
+| Deletion initiated on the current device | Confirm success through the call result, then update the message list; keep or restore the original display on failure |
+| Other members receive the notification after delete-for-everyone | Handle the deletion event and remove the corresponding records by conversation and message identifiers |
+| Server records deleted at the same time | Other online devices of this account handle the deletion event and remove records synchronously |
+| The deleted message is the last message of the conversation | Handle the conversation change notification and refresh `lastMessage` in the conversation list |
+| The deleted message is unread | Handle the unread count change notification and sync the unread count display |
+| All conversation messages cleared | Re-fetch the conversation list; to remove list items, delete the conversations separately |
+
+The `messageDeleteType` of the deletion event determines the handling scope:
+
+| Type value | Meaning | Handling |
+| --- | --- | --- |
+| 0 (MessageListDeleted) | Specified messages deleted | Update the message list with `messageList` |
+| 1 (ConversationAllMessagesDeleted) | Messages of the specified conversation cleared | Update the message list by conversation |
+| 2 (AllConversationMessagesDeleted) | Messages of all conversations cleared | Update the message display of all conversations of this account |
+
+`messageList` is only valid when specified messages are deleted. For multi-device event handling, refer to [Multi-device login](../Guides/Users/Multi-device%20login.mdx#deleting-server-message).
+
+### Differences from Message Revocation
+
+| Dimension | Revocation | Delete-for-everyone |
+| --- | --- | --- |
+| Peer behavior | Produces a [ZIMRevokeMessage](@-ZIMRevokeMessage), and a revocation notice can be shown | Traceless removal, no revocation notice |
+| Default validity period | 2 minutes | 24 hours |
+| Typical scenario | A message was sent by mistake, and you want the other party to know it was revoked | Group content governance, traceless cleanup |
+
+If you need to leave a trace, use [Recall messages](../Guides/Messaging/Recall%20messages.mdx). The configurations and permissions of the two must be handled separately and cannot replace each other.
+
+## Implement Message Deletion
+
+The following examples use a logged-in `zim` instance. `conversationID`, the selected messages, and business functions such as UI updates need to be provided by yourself. Each example is an independent scenario; choose as needed.
+
+### Delete specified messages for everyone
+
+Taking a group chat as an example, `getDeletableMessages` is a business-side function responsible for filtering sent messages by the same conversation, actual validity period, and group role; client-side filtering is only for pre-check, and the final result is subject to server validation.
+
+:::if{props.platform=undefined}
+```java
+String conversationID = "xxxx";                      // Group chat ID
+ArrayList<ZIMMessage> deleteMessageList = getDeletableMessages(selectedMessages);
+// Each batch should contain 1 to 100 messages that have passed the pre-check; more messages are submitted in batches by the business side.
+if (deleteMessageList.isEmpty() || deleteMessageList.size() > 100) {
+    return;
+}
+
+ZIMMessageDeleteConfig config = new ZIMMessageDeleteConfig();
+// When deleting messages for everyone, server messages must be deleted at the same time
+config.isAlsoDeleteServerMessage = true;
+config.isAlsoDeleteForEveryone = true;
+
+zim.deleteMessages(deleteMessageList, conversationID, ZIMConversationType.GROUP, config, new ZIMMessageDeletedCallback() {
+    @Override
+    public void onMessageDeleted(String conversationID, ZIMConversationType conversationType, ZIMError errorInfo) {
+        if (errorInfo.code == ZIMErrorCode.SUCCESS) {
+            // Deleted successfully; update the message list on the current device.
+        } else {
+            // Handle according to the error code description below; this batch of messages was not deleted.
+            handleDeleteError(errorInfo);
+        }
+    }
+});
+```
+:::
+
+:::if{props.platform="ios|mac"}
+```objc
+NSArray<ZIMMessage *> *deleteMessageList = getDeletableMessages(selectedMessages);
+if (deleteMessageList.count == 0 || deleteMessageList.count > 100) {
+    return;
+}
+
+ZIMMessageDeleteConfig *config = [[ZIMMessageDeleteConfig alloc] init];
+// When deleting messages for everyone, server messages must be deleted at the same time
+config.isAlsoDeleteServerMessage = YES;
+config.isAlsoDeleteForEveryone = YES;
+
+[self.zim deleteMessages:deleteMessageList conversationID:conversationID conversationType:ZIMConversationTypeGroup config:config callback:^(NSString * _Nonnull conversationID, ZIMConversationType conversationType, ZIMError * _Nonnull errorInfo) {
+    if (errorInfo.code == 0) {
+        // Deleted successfully; update the message list on the current device.
+    } else {
+        handleDeleteError(errorInfo);
+    }
+}];
+```
+:::
+
+:::if{props.platform="web"}
+```typescript
+const conversationID = 'GROUP_ID';
+const conversationType = 2; // 0 = one-on-one, 1 = room, 2 = group
+
+// The business side filters messages by the same conversation, actual validity period, and permission.
+const deletableList = getDeletableMessages(selectedMessages);
+if (deletableList.length === 0 || deletableList.length > 100) {
+  return; // More messages should be submitted in batches.
+}
+
+const config: ZIMMessageDeleteConfig = {
+  isAlsoDeleteServerMessage: true,   // Must be true at the same time when deleting for everyone
+  isAlsoDeleteForEveryone: true,     // Added in 3.2.0, only effective in deleteMessages
+};
+
+zim.deleteMessages(deletableList, conversationID, conversationType, config)
+  .then(() => { /* Update the message list on the current device */ })
+  .catch((err: ZIMError) => {
+    // This batch of messages was not deleted; handle by error code.
+    handleDeleteError(err);
+  });
+```
+:::
+
+:::if{props.platform="windows"}
+```cpp
+#include <algorithm>
+#include <chrono>
+
+void DeleteMessagesForEveryone(
+    zim::ZIM* zim,
+    const std::string& conversationID,
+    zim::ZIMConversationType conversationType,
+    const std::vector<std::shared_ptr<zim::ZIMMessage>>& messageList) {
+    const auto nowMs =
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch())
+            .count();
+
+    // 1. Filter by the 24-hour validity period to avoid whole-batch failure
+    std::vector<std::shared_ptr<zim::ZIMMessage>> deletable;
+    deletable.reserve(messageList.size());
+    for (const auto& message : messageList) {
+        const auto timestamp = static_cast<long long>(message->timestamp);
+        if (nowMs >= timestamp && nowMs - timestamp <= 24LL * 60 * 60 * 1000) {
+            deletable.push_back(message);
+        }
+    }
+
+    if (deletable.empty()) {
+        return;
+    }
+
+    // 2. At most 100 messages per call; when there are more, split into batches of 100 and call batch by batch
+    if (deletable.size() > 100) {
+        for (size_t offset = 0; offset < deletable.size(); offset += 100) {
+            const auto end = std::min<size_t>(offset + 100, deletable.size());
+            std::vector<std::shared_ptr<zim::ZIMMessage>> batch(
+                deletable.begin() + offset, deletable.begin() + end);
+            DeleteMessagesForEveryone(zim, conversationID, conversationType, batch);
+        }
+        return;
+    }
+
+    zim::ZIMMessageDeleteConfig config;
+    // When deleting for everyone, server messages must be deleted at the same time
+    config.isAlsoDeleteServerMessage = true;
+    config.isAlsoDeleteForEveryone = true;
+
+    zim->deleteMessages(
+        deletable, conversationID, conversationType, config,
+        [](const std::string& /*conversationID*/,
+           zim::ZIMConversationType /*conversationType*/,
+           const zim::ZIMError& errorInfo) {
+            if (errorInfo.code == zim::ZIM_ERROR_CODE_SUCCESS) {
+                // Deleted successfully
+                return;
+            }
+
+            if (errorInfo.code ==
+                zim::ZIM_ERROR_CODE_COMMON_MODULE_PARAMS_INVALID) {
+                // 6000001: parameter error (for example, more than 100 messages, or server deletion not enabled at the same time)
+            } else if (errorInfo.code ==
+                       zim::ZIM_ERROR_CODE_MESSAGE_MODULE_DELETE_MESSAGE_FOR_EVERYONE_EXCEEDS_VALID_TIME) {
+                // 6000288: exceeds the 24-hour validity period
+            } else if (errorInfo.code ==
+                       zim::ZIM_ERROR_CODE_MESSAGE_MODULE_EDIT_NO_CORRESPONDING_OPERATION_AUTHORITY) {
+                // 6000285: no operating permission in one-on-one chat scenarios
+            } else if (errorInfo.code ==
+                       zim::ZIM_ERROR_CODE_GROUP_MODULE_GROUP_NO_CORRESPONDING_OPERATION_AUTHORITY) {
+                // 6000541: no operating permission in group chat scenarios
+            }
+        });
+}
+```
+
+:::
+
+:::if{props.platform="flutter"}
+```dart
+Future<void> deleteMessagesForEveryone(
+  String conversationID,
+  ZIMConversationType conversationType,
+  List<ZIMMessage> messageList,
+) async {
+  final now = DateTime.now().millisecondsSinceEpoch;
+
+  // 1. Filter by the 24-hour validity period to avoid whole-batch failure
+  final deletable = messageList
+      .where((message) =>
+          now >= message.timestamp &&
+          now - message.timestamp <= 24 * 60 * 60 * 1000)
+      .toList();
+
+  if (deletable.isEmpty) {
+    return;
+  }
+
+  // 2. At most 100 messages per call; when there are more, split into batches of 100 and call batch by batch
+  if (deletable.length > 100) {
+    for (var i = 0; i < deletable.length; i += 100) {
+      final end = (i + 100 < deletable.length) ? i + 100 : deletable.length;
+      await deleteMessagesForEveryone(
+        conversationID,
+        conversationType,
+        deletable.sublist(i, end),
+      );
+    }
+    return;
+  }
+
+  final config = ZIMMessageDeleteConfig(
+    // When deleting for everyone, server messages must be deleted at the same time
+    isAlsoDeleteServerMessage: true,
+    isAlsoDeleteForEveryone: true,
+  );
+
+  try {
+    await ZIM.getInstance()!.deleteMessages(
+      deletable,
+      conversationID,
+      conversationType,
+      config,
+    );
+
+    // Deleted successfully
+  } catch (e) {
+    if (e is ZIMError) {
+      if (e.code == 6000001) {
+        // Parameter error (for example, more than 100 messages, or server deletion not enabled at the same time)
+      } else if (e.code == 6000288) {
+        // Exceeds the 24-hour validity period
+      } else if (e.code == 6000285) {
+        // No operating permission in one-on-one chat scenarios
+      } else if (e.code == 6000541) {
+        // No operating permission in group chat scenarios
+      }
+    } else {
+      rethrow;
+    }
+  }
+}
+```
+
+:::
+
+To only delete specified messages of this account, reuse the above call with `isAlsoDeleteForEveryone` set to `false`; set `isAlsoDeleteServerMessage` according to whether to delete server records at the same time. In this case, there is no need to apply the permission and validity-period filtering for delete-for-everyone; pass in the messages the user selected to clean up.
+
+### Listen for Deletion Events
+
+The following handling logic should be merged into the existing event listener to handle deletion notifications synced from other members or other online devices of this account.
+
+:::if{props.platform=undefined}
+```java
+// Merge the following method into the existing ZIMEventHandler.
+zim.setEventHandler(new ZIMEventHandler() {
+    @Override
+    public void onMessageDeleted(ZIM zim, ZIMMessageDeletedInfo deletedInfo) {
+        if (deletedInfo.messageDeleteType == ZIMMessageDeleteType.MESSAGE_LIST_DELETED) {
+            // Update the UI by deletedInfo.conversationID, conversationType, and messageList.
+        } else {
+            // Handle events such as conversation clearing or all-conversation clearing by messageDeleteType.
+        }
+    }
+});
+```
+:::
+
+:::if{props.platform="ios|mac"}
+```objc
+// Merge into the registered event handler object.
+- (void)zim:(ZIM *)zim messageDeleted:(ZIMMessageDeletedInfo *)deletedInfo {
+    if (deletedInfo.messageDeleteType == ZIMMessageDeleteTypeMessageListDeleted) {
+        // Update the UI by conversation and deletedInfo.messageList.
+    } else {
+        // Handle other deletion types by messageDeleteType.
+    }
+}
+```
+:::
+
+:::if{props.platform="web"}
+```typescript
+zim.on('messageDeleted', (zim: ZIM, data: ZIMMessageDeletedEventResult) => {
+  // When messageDeleteType is MessageListDeleted (0), messageList is the list of deleted messages
+  if (data.messageDeleteType === 0) {
+    // Update the UI by data.conversationID, conversationType, and messageList.
+  } else {
+    // Handle other deletion types by messageDeleteType.
+  }
+});
+```
+:::
+
+:::if{props.platform="windows"}
+```cpp
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "ZIM.h"
+#include "ZIMEventHandler.h"
+
+class AppZIMEventHandler : public zim::ZIMEventHandler {
+  public:
+    ~AppZIMEventHandler() override = default;
+
+    void onMessageDeleted(zim::ZIM* /*zim*/,
+                          const zim::ZIMMessageDeletedInfo& deletedInfo) override {
+        switch (deletedInfo.messageDeleteType) {
+        case zim::ZIM_MESSAGE_DELETE_TYPE_MESSAGE_LIST_DELETED:
+            // Specified messages deleted: messageList is valid
+            for (const auto& message : deletedInfo.messageList) {
+                // Remove message from the message list / local cache / UI
+                (void)message;
+            }
+            break;
+
+        case zim::ZIM_MESSAGE_DELETE_TYPE_CONVERSATION_ALL_MESSAGES_DELETED:
+            // Clear local messages of this conversation, and refresh lastMessage of the conversation list
+            break;
+
+        case zim::ZIM_MESSAGE_DELETE_TYPE_ALL_CONVERSATION_MESSAGES_DELETED:
+            // Clear local messages of all conversations, and refresh the conversation list
+            break;
+
+        case zim::ZIM_MESSAGE_DELETE_TYPE_MESSAGES_DESTRUCTED:
+        case zim::ZIM_MESSAGE_DELETE_TYPE_MESSAGES_DESTRUCTED_AFTER_READ:
+            // Timed destruct: remove the messages in messageList from the UI
+            break;
+
+        default:
+            break;
+        }
+    }
+};
+
+// The handler needs to cover the lifecycle of the ZIM instance and is held by a static variable inside RegisterZIMEventHandler.
+void RegisterZIMEventHandler(zim::ZIM* zim) {
+    static std::shared_ptr<AppZIMEventHandler> handler;
+    handler = std::make_shared<AppZIMEventHandler>();
+    zim->setEventHandler(handler);
+}
+```
+
+:::
+
+:::if{props.platform="flutter"}
+```dart
+import 'package:zego_zim/zego_zim.dart';
+
+void registerZIMEventHandlers() {
+  ZIMEventHandler.onMessageDeleted = (ZIM _, ZIMMessageDeletedInfo deletedInfo) {
+    switch (deletedInfo.messageDeleteType) {
+      case ZIMMessageDeleteType.messageListDeleted:
+        for (final message in deletedInfo.messageList) {
+          // Remove message from the message list / local cache / UI
+        }
+        break;
+
+      case ZIMMessageDeleteType.conversationAllMessagesDeleted:
+        // Clear local messages of this conversation, and refresh lastMessage of the conversation list
+        break;
+
+      case ZIMMessageDeleteType.allConversationMessagesDeleted:
+        // Clear local messages of all conversations, and refresh the conversation list
+        break;
+
+      case ZIMMessageDeleteType.messagesDestructed:
+        for (final message in deletedInfo.messageList) {
+          // Timed destruct: remove message from the UI
+        }
+        break;
+    }
+  };
+}
+```
+:::
+
+### Clear messages of a specified conversation
+
+The following configuration also deletes this account's server records, without affecting other accounts in the conversation.
+
+:::if{props.platform=undefined}
+```java
+ZIMMessageDeleteConfig config = new ZIMMessageDeleteConfig();
+config.isAlsoDeleteServerMessage = true;
+config.isAlsoDeleteForEveryone = false;
+
+zim.deleteAllMessage(conversationID, ZIMConversationType.PEER, config,
+    new ZIMMessageDeletedCallback() {
+        @Override
+        public void onMessageDeleted(String conversationID, ZIMConversationType conversationType,
+            ZIMError errorInfo) {
+            if (errorInfo.code == ZIMErrorCode.SUCCESS) {
+                // Clear the message display of the current conversation, and refresh the conversation list.
+            } else {
+                handleDeleteError(errorInfo);
+            }
+        }
+    });
+```
+:::
+
+:::if{props.platform="ios|mac"}
+```objc
+ZIMMessageDeleteConfig *config = [[ZIMMessageDeleteConfig alloc] init];
+config.isAlsoDeleteServerMessage = YES;
+config.isAlsoDeleteForEveryone = NO;
+
+[self.zim deleteAllMessageByConversationID:conversationID
+                        conversationType:ZIMConversationTypePeer
+                                  config:config
+                                callback:^(NSString *conversationID,
+                                           ZIMConversationType conversationType,
+                                           ZIMError *errorInfo) {
+    if (errorInfo.code == 0) {
+        // Clear the message display of the current conversation, and refresh the conversation list.
+    } else {
+        handleDeleteError(errorInfo);
+    }
+}];
+```
+:::
+
+:::if{props.platform="web"}
+```typescript
+zim.deleteAllMessage(conversationID, 0, { // 0 = one-on-one
+  isAlsoDeleteServerMessage: true,
+  isAlsoDeleteForEveryone: false,
+})
+  .then(() => { /* Clear the message display of the current conversation, and refresh the conversation list */ })
+  .catch((err: ZIMError) => { handleDeleteError(err); });
+```
+:::
+
+:::if{props.platform="windows"}
+```cpp
+void DeleteAllMessagesInConversation(
+    zim::ZIM* zim,
+    const std::string& conversationID,
+    zim::ZIMConversationType conversationType) {
+    zim::ZIMMessageDeleteConfig config;
+    config.isAlsoDeleteServerMessage = true;
+    // deleteAllMessage does not support forEveryone; it must remain false
+    config.isAlsoDeleteForEveryone = false;
+
+    zim->deleteAllMessage(
+        conversationID, conversationType, config,
+        [](const std::string& /*conversationID*/,
+           zim::ZIMConversationType /*conversationType*/,
+           const zim::ZIMError& errorInfo) {
+            if (errorInfo.code == zim::ZIM_ERROR_CODE_SUCCESS) {
+                // Cleared successfully; if the conversation list needs to be kept, refresh lastMessage
+            }
+        });
+}
+```
+:::
+
+:::if{props.platform="flutter"}
+```dart
+Future<void> deleteAllMessagesInConversation(
+  String conversationID,
+  ZIMConversationType conversationType,
+) async {
+  final config = ZIMMessageDeleteConfig(
+    isAlsoDeleteServerMessage: true,
+    // deleteAllMessage does not support forEveryone; it must remain false
+    isAlsoDeleteForEveryone: false,
+  );
+
+  try {
+    await ZIM.getInstance()!.deleteAllMessage(
+      conversationID,
+      conversationType,
+      config,
+    );
+
+    // Cleared successfully; if the conversation list needs to be kept, refresh lastMessage
+  } catch (_) {
+    // Handle ZIMError
+  }
+}
+
+```
+
+:::
+
+### Clear messages of all conversations of this account
+
+This capability requires SDK 2.14.0 or later. The following example also deletes this account's local and server records; it does not delete the conversations themselves, nor does it clear other accounts' records.
+
+:::if{props.platform=undefined}
+```java
+ZIMMessageDeleteConfig config = new ZIMMessageDeleteConfig();
+config.isAlsoDeleteServerMessage = true;
+config.isAlsoDeleteForEveryone = false;
+
+zim.deleteAllConversationMessages(config, new ZIMConversationMessagesAllDeletedCallback() {
+    @Override
+    public void onConversationMessagesAllDeleted(ZIMError errorInfo) {
+        if (errorInfo.code == ZIMErrorCode.SUCCESS) {
+            // Clear the message display, and re-fetch the conversation list to update lastMessage.
+        } else {
+            handleDeleteError(errorInfo);
+        }
+    }
+});
+```
+:::
+
+:::if{props.platform="ios|mac"}
+```objc
+ZIMMessageDeleteConfig *config = [[ZIMMessageDeleteConfig alloc] init];
+config.isAlsoDeleteServerMessage = YES;
+config.isAlsoDeleteForEveryone = NO;
+
+[self.zim deleteAllConversationMessagesWithConfig:config callback:^(ZIMError *errorInfo) {
+    if (errorInfo.code == 0) {
+        // Clear the message display, and re-fetch the conversation list to update lastMessage.
+    } else {
+        handleDeleteError(errorInfo);
+    }
+}];
+```
+:::
+
+:::if{props.platform="web"}
+```typescript
+zim.deleteAllConversationMessages({
+  isAlsoDeleteServerMessage: true,
+  isAlsoDeleteForEveryone: false,
+})
+  .then(() => { /* Clear the message display, and re-fetch the conversation list to update lastMessage */ })
+  .catch((err: ZIMError) => { handleDeleteError(err); });
+```
+:::
+
+:::if{props.platform="windows"}
+```cpp
+void DeleteAllConversationMessages(zim::ZIM* zim) {
+    zim::ZIMMessageDeleteConfig config;
+    config.isAlsoDeleteServerMessage = true;
+    // deleteAllConversationMessages does not support forEveryone
+    config.isAlsoDeleteForEveryone = false;
+
+    zim->deleteAllConversationMessages(
+        config, [](const zim::ZIMError& errorInfo) {
+            if (errorInfo.code == zim::ZIM_ERROR_CODE_SUCCESS) {
+                // Cleared successfully.
+                // To keep the original conversation list and only clear lastMessage, re-fetch the conversation list.
+            }
+        });
+}
+```
+:::
+:::if{props.platform="flutter"}
+```dart
+
+Future<void> deleteAllConversationMessages() async {
+  final config = ZIMMessageDeleteConfig(
+    isAlsoDeleteServerMessage: true,
+    // deleteAllConversationMessages does not support forEveryone
+    isAlsoDeleteForEveryone: false,
+  );
+
+  try {
+    await ZIM.getInstance()!.deleteAllConversationMessages(config);
+
+    // Cleared successfully.
+    // To keep the original conversation list and only clear lastMessage, re-fetch the conversation list.
+    // To completely clear the conversation list, call the API for deleting all conversations separately.
+  } catch (_) {
+    // Handle ZIMError
+  }
+}
+```
+:::
+
+## Common Error Codes
+
+The following table lists common errors when deleting for everyone. After a call fails, fix the parameters or re-filter the messages instead of retrying as-is.
+
+| Error code | Cause | Suggestion |
+| --- | --- | --- |
+| 6000001 | Server deletion not enabled at the same time, more than 100 messages in a single call, or other parameter issues | Check the configuration combination and batch size |
+| 6000288 | Messages exceed the validity period for delete-for-everyone | Re-filter by the actually configured validity period |
+| 6000285 | Attempting to delete-for-everyone messages sent by the other party in a one-on-one chat | Only select messages sent by yourself |
+| 6000541 | Attempting to delete messages of other members without permission in a group chat | Re-verify the group roles of the operator and the sender, and filter by the permission table |
+
+## Integration Best Practices
+
+- **Express the scope clearly at the entry**: show "delete on this device only", "delete my records", and "delete for everyone" separately, and confirm the user's choice before submitting; do not delete server data just to clean up local records.
+- **Record independent results per batch**: when processing in batches, record the success or failure status of each batch; after a failure, only handle the unsuccessful batches, avoiding showing partial completion as full completion.
+- **Update message and conversation views together**: after deletion, handle the chat list, conversation summary, and unread count at the same time; do not just remove the messages on the current screen.
+- **Display fallback for quoted messages**: when the source message is deleted, the reply or quote area should be able to show an unavailable state, avoiding page exceptions caused by broken quotes.
+
+## FAQ
+
+<Accordion title="Why can the other party still see the message after I enabled server deletion?" defaultOpen="false">
+`isAlsoDeleteServerMessage` only determines whether server records are deleted. When `isAlsoDeleteForEveryone` is false, the deletion scope is still limited to this account. To make the other party no longer see the message, use a delete-for-everyone operation that meets the conditions.
+</Accordion>
+
+<Accordion title="Does deleting a message that is being sent interrupt the sending?" defaultOpen="false">
+No. Deleting a message that is being sent degrades to deleting the local database record and does not interrupt the sending. To terminate a media message being uploaded, use [Cancel sending a media message](../Guides/Messaging/Cancel%20sending%20message.mdx).
+</Accordion>
+
+<Accordion title="Can I clear a conversation once and make all members unable to see the history messages?" defaultOpen="false">
+This cannot be achieved through the clearing APIs. `deleteAllMessage` and `deleteAllConversationMessages` do not support delete-for-everyone. If the business side needs to clean up multiple messages, first query the history messages, then call `deleteMessages` by permission, validity period, and batch limit; messages that do not meet the conditions cannot be cleaned up this way.
+</Accordion>
+
+<Accordion title="Why do the deleted messages reappear after switching devices?" defaultOpen="false">
+When only local records are deleted, server records are still kept, and they may still be obtained through history message queries after switching devices. To clean up this account's records synchronously, enable server deletion at the same time.
+</Accordion>
+
+<Accordion title="If a member was offline while messages were deleted, how is consistency maintained after getting online?" defaultOpen="false">
+Deletion events are not re-delivered to offline members; you cannot rely solely on online callbacks to maintain the message list. After login, calibrate the business-side cache based on the server's history records to avoid continuing to display deleted messages.
+</Accordion>
+
+<Accordion title="After messages are cleared, why is the conversation list still there?" defaultOpen="false">
+Deleting messages and deleting conversations are two independent operations. After clearing, re-fetch the conversation list to update `lastMessage`; to also remove conversation list items, call the APIs described in [Delete conversations](../Guides/Conversation/Delete%20conversations.mdx) separately.
+</Accordion>
+
+<Accordion title="Can server messages be restored after deletion?" defaultOpen="false">
+Server records cannot be restored after deletion. If users only want to clean up the current device, keep the server records; when server deletion is involved, clearly indicate the deletion scope and result in the product UI.
+</Accordion>
+
+<Accordion title="What happens to lower-version clients when messages are deleted for everyone?" defaultOpen="false">
+Initiating this operation requires 3.2.0 or later. The receiving end already has compatibility handling; lower-version clients will also receive the corresponding deletion callback and perform message deletion; the business side still needs to handle the callback correctly and update its own message list and cache.
+</Accordion>

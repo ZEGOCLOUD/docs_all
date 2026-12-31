@@ -1,0 +1,456 @@
+---
+date: "2026-10-10"
+---
+
+# Implement Message Delivery Status and Receipts
+---
+
+## Overview
+
+ZIM message receipts cover the complete flow of "processing → delivered → done (read)", and also include abnormal states such as "failed" and " expired". It is suitable for scenarios that require a clear message delivery status, such as enterprise office, customer service tickets, and transaction confirmation.
+
+Core design constraint: the receipt status is a capability implemented under the triple constraints of **conversation type + message type + time**; room conversations are not supported, and messages transition to "expired" after 7 days, after which read operations are no longer supported.
+
+## Prerequisites
+
+- Message receipts: ZIM SDK version ≥ 2.5.0; message delivered status: SDK ≥ 3.1.0.
+- Message receipts are a paid feature, which requires the Professional plan or above to use.
+
+<Note title="Note">
+The "delivered" status receipt requires contacting ZEGO Technical Support to enable it; for versions earlier than 3.1.0 that need this capability, contact ZEGO Technical Support for evaluation.
+</Note>
+
+## Implementation
+
+### Receipt Status and Support Scope
+
+When sending a message, set hasReceipt of [ZIMMessageSendConfig](@-ZIMMessageSendConfig) to true, so that the message enters the receipt chain (when not enabled, the status is NONE).
+
+On 2.16.0 and later, expiration state changes can be perceived in real time through the receipt change callback.
+
+<Accordion title="Receipt status (ZIMMessageReceiptStatus)" defaultOpen="true">
+
+| Value | Version | Description |
+|-|-|-|
+| NONE | — | Non-receipt message. hasReceipt was not enabled when sending |
+| PROCESSING | 2.5.0+ | Receipt in process. The receiving end uses this to determine that "this message needs a receipt" and can perform read operations |
+| DELIVERED | 3.1.0+ | Delivered. Indicates that the receipt message has been delivered to the receiving end, supported in both one-on-one and group chats |
+| DONE | 2.5.0+ | Done, that is, read |
+| FAILED | — | Failed |
+| EXPIRED | Real-time perception on 2.16.0+ | Expired. The receipt validity period is 7 days; after expiration, read operations are no longer supported |
+| UNKNOWN | — | Unknown status; contact ZEGO Technical Support |
+
+---
+
+```mermaid
+%%{init: {"flowchart": {"curve": "step", "defaultRenderer": "elk"}}}%%
+flowchart LR
+    %% Style definitions
+    classDef default fill:#f9f9f9,stroke:#333,stroke-width:1px,color:#333;
+    classDef failed fill:#f3f4f6,stroke:#9ca3af,stroke-width:1px,color:#374151;
+    classDef processing fill:#e6f2ff,stroke:#3b82f6,stroke-width:1.5px,color:#1e3a8a;
+    classDef delivered fill:#e6f2ff,stroke:#3b82f6,stroke-width:1.5px,color:#1e3a8a;
+    classDef done fill:#e6ffec,stroke:#22c55e,stroke-width:1.5px,color:#166534;
+    classDef expired fill:#fff7ed,stroke:#f97316,stroke-width:1.5px,color:#9a3412;
+    classDef note fill:transparent,stroke:none,color:#666;
+
+    %% Node definitions
+    Start(( ))
+    FAILED["FAILED (failed)"]:::failed
+    PROCESSING["PROCESSING<br>receipt in process (2.5.0+)"]:::processing
+    DELIVERED["DELIVERED<br>delivered (3.1.0+)"]:::delivered
+    DONE["DONE<br>done (read)"]:::done
+    EXPIRED["EXPIRED (expired)<br>read operations no longer supported"]:::expired
+    
+    %% Annotation nodes
+    N1["hasReceipt not enabled → NONE<br>(does not enter the receipt chain)"]:::note
+    N2["UNKNOWN → contact<br>ZEGO Technical Support"]:::note
+    Footer["'Delivered' requires SDK 3.1.0+ and paid plan support, and must be enabled by contacting ZEGO Technical Support;<br>on 2.16.0+, expiration state changes can be perceived in real time through callbacks"]:::note
+
+    %% Connection definitions
+    Start -. "send failed" .-> FAILED
+    Start --> PROCESSING
+    PROCESSING -- "receiving end confirms delivery<br>received online / server API<br>auto-confirmed upon pulling after getting online" --> DELIVERED
+    DELIVERED -- "receiving end has read<br>message read / conversation read" --> DONE
+    
+    PROCESSING -. "validity period exceeded (7 days)" .-> EXPIRED
+    DELIVERED -.-> EXPIRED
+    
+    %% Dashed connections for annotations (not interfering with the main flow)
+    N1 -.-> FAILED
+    N2 -.-> DONE
+    Footer ~~~ PROCESSING
+
+    %% Fine-grained line style control (indices correspond to the order of the connections above)
+    linkStyle 0 stroke:#9ca3af,stroke-width:1.5px,stroke-dasharray: 5 5;
+    linkStyle 1 stroke:#3b82f6,stroke-width:1.5px;
+    linkStyle 2 stroke:#3b82f6,stroke-width:1.5px;
+    linkStyle 3 stroke:#22c55e,stroke-width:1.5px;
+    linkStyle 4 stroke:#f97316,stroke-width:1.5px,stroke-dasharray: 5 5;
+    linkStyle 5 stroke:#f97316,stroke-width:1.5px,stroke-dasharray: 5 5;
+    linkStyle 6 stroke:#d1d5db,stroke-width:1px,stroke-dasharray: 3 3;
+    linkStyle 7 stroke:#d1d5db,stroke-width:1px,stroke-dasharray: 3 3;
+```
+
+<center>**Receipt Status Flow Diagram**</center>
+
+</Accordion>
+
+<Accordion title="Conversation and message types" defaultOpen="true">
+| Message and conversation types | Supported | Description |
+|-|-|-|
+| One-on-one conversations | ✅ | Supports both message read and conversation read |
+| Group conversations | ✅ | Supports message read; conversation read does not support group chats; group chats can query the read / unread / delivered member lists |
+| Room conversations | ❌ | Sending message receipts for room conversations is not supported yet |
+| Regular messages / rich media messages / custom messages / combined messages | ✅ | All can carry receipts |
+| Signaling messages / barrage messages, etc. | ❌ | Not within the receipt-supported message types; the business side needs to implement the "read" semantics separately |
+</Accordion>
+
+
+### Read Methods and Queries
+
+For received receipt messages, you can mark them as read in the following two ways:
+
+| Method | API | Semantics and restrictions |
+|-|-|-|
+| Message read | [sendMessageReceiptsRead](@sendMessageReceiptsRead) | Mark a batch of specified messages as read. The message list per call does not exceed 10; only received messages with the receipt status PROCESSING are supported; cross-conversation use is not allowed |
+| Conversation read | [sendConversationMessageReceiptRead](@sendConversationMessageReceiptRead) | Mark all received messages from the other party in a specified conversation as read. Only one-on-one chats are supported; it only takes effect on messages obtained "before setting read"; it is recommended to use it when entering a conversation from the conversation list |
+
+It is not recommended to mix the two read APIs in the same conversation. Determine the read method before integration: clearing unread as a whole when entering the conversation → conversation read (one-on-one); precise control at the message level → message read. Conversation read does not need to be called repeatedly within the conversation.
+
+In addition, the SDK provides the following receipt query capabilities:
+
+| API | Purpose and precautions |
+|-|-|
+| [queryMessageReceiptsInfo](@queryMessageReceiptsInfo) | Batch query the receipt status, read user count, and unread user count of messages. When querying messages sent by others, both the read and unread user counts are 0 |
+| [queryGroupMessageReceiptMemberList](@queryGroupMessageReceiptMemberList) | Query the member list of a group message with the read, unread (not delivered), or delivered status (3.1.0+, distinguished by filterType; count is at most 100 per page and must be greater than 0) |
+| [queryGroupMessageReceiptReadMemberList](@queryGroupMessageReceiptReadMemberList) / [queryGroupMessageReceiptUnreadMemberList](@queryGroupMessageReceiptUnreadMemberList) | Deprecated since 3.1.0; use queryGroupMessageReceiptMemberList instead |
+| [ZIMMessageReceiptInfo](@-ZIMMessageReceiptInfo).readTime | Get the receipt read time (2.22.0+), which can be used in burn-after-reading and other private chat scenarios. On the sender side, it has a value only when all members in the conversation have read it; on the receiver side, it is the server timestamp when the message read call succeeds; "conversation read" is not supported |
+
+To perform receipt-related operations on history messages of a conversation, first query the history messages, then handle them after determining the receipt status of the history messages.
+
+### Delivered Status
+
+<Warning title="Warning">
+To use the delivered status feature, use SDK 3.1.0 or later.
+</Warning>
+
+| Scenario | Trigger for transitioning to "delivered" |
+|-|-|
+| One-on-one chat | ① After the receiving end receives the message online, the SDK automatically confirms; ② After the receiving end receives an offline push, it calls the server API to confirm; ③ When there is no offline push, the SDK automatically confirms after this end gets online and pulls the message |
+| Group chat | When all group members have received the message and some members are still unread, the receipt status transitions to "delivered" |
+
+**Offline push delivery ≠ message delivery**. Only when the ZIM message is actually delivered to the receiving end, or confirmed through the server API, will it transition to "delivered". If you want the sender to see "delivered" as soon as the receiver gets the offline push (iOS can enable push interception, Android FCM can use the DataMessage push type, and domestic Android vendors are not supported yet), you can call the server API to confirm after receiving the push.
+
+
+```mermaid
+sequenceDiagram
+    %% Define participants
+    participant A as User A (sender)
+    participant Server as ZIM server
+    participant B as User B (receiver)
+
+    %% Normal online flow
+    A->>Server: sendMessage (hasReceipt = true)
+    Server->>B: deliver the message (B is online)
+    
+    Note over B: SDK auto-confirm -> DELIVERED
+    
+    Server-->>A: onMessageReceiptChanged -> "delivered"
+    
+    B->>Server: sendMessageReceiptsRead (≤10 messages per call)
+    Server-->>A: onMessageReceiptChanged -> "read DONE"
+
+    %% Offline scenario branch
+    alt Offline scenario
+        Server-->>B: offline push delivery ≠ message delivery
+        B->>Server: call the server API to confirm delivery after receiving the push
+        Note over Server,B: When there is no offline push: after B gets online and pulls the message, the SDK automatically confirms delivery
+    end
+
+    %% Bottom global annotation
+    Note over A,B: Not read within 7 days after sending -> EXPIRED, UI grayed out, read no longer supported
+```
+
+<center>**One-on-one Receipt Three-state Flow (including offline scenarios)**</center>
+## Sample Code
+
+
+:::if{props.platform=undefined}
+```java
+// User A sends a message with a receipt (using a one-on-one text message as an example)
+String conversationID = "xxx";
+ZIMTextMessage message = new ZIMTextMessage("test");
+ZIMMessageSendConfig sendConfig = new ZIMMessageSendConfig();
+sendConfig.hasReceipt = true;    // Must be true, otherwise the message does not enter the receipt chain
+zim.sendMessage(message, conversationID, ZIMConversationType.PEER, sendConfig, new ZIMMessageSentFullCallback() {
+    @Override public void onMessageAttached(ZIMMessage message) {}
+    @Override public void onMessageSent(ZIMMessage message, ZIMError errorInfo) {}
+    @Override public void onMediaUploadingProgress(ZIMMediaMessage message,
+        long currentFileSize, long totalFileSize) {}
+    @Override public void onMultipleMediaUploadingProgress(ZIMMultipleMessage message,
+        long currentFileSize, long totalFileSize, int messageInfoIndex,
+        long currentIndexFileSize, long totalIndexFileSize) {}
+});
+
+// The sender listens for receipt changes (including delivered / read / expired)
+zim.setEventHandler(new ZIMEventHandler() {
+    @Override
+    public void onMessageReceiptChanged(ZIM zim, ArrayList<ZIMMessageReceiptInfo> infos) {
+        // Iterate over infos and update the UI by info.status: DELIVERED delivered / DONE read / EXPIRED grayed out
+    }
+    @Override
+    public void onConversationMessageReceiptChanged(ZIM zim, ArrayList<ZIMMessageReceiptInfo> infos) {
+        // The other party has set the conversation's read receipt (one-on-one chats only)
+    }
+});
+
+// User B performs read—method 1: message read (no more than 10 messages per call, only effective for messages in the PROCESSING state)
+List<ZIMMessage> messages = new ArrayList<>();
+messages.add(message);
+zim.sendMessageReceiptsRead(messages, conversationID, ZIMConversationType.PEER,
+    new ZIMMessageReceiptsReadSentCallback() {
+        @Override
+        public void onMessageReceiptsReadSent(String conversationID, ZIMConversationType conversationType,
+            ArrayList<Long> errorMessageIDs, ZIMError errorInfo) {}
+    });
+
+// Method 2: conversation read (one-on-one chats only, recommended when entering a conversation from the conversation list; not recommended to mix with message read)
+zim.sendConversationMessageReceiptRead(conversationID, ZIMConversationType.PEER,
+    new ZIMConversationMessageReceiptReadSentCallback() {
+        @Override
+        public void onConversationMessageReceiptReadSent(String conversationID,
+            ZIMConversationType conversationType, ZIMError errorInfo) {}
+    });
+
+// (Optional) Query the receipt status, read user count, and unread user count of a batch of messages
+zim.queryMessageReceiptsInfo(messages, conversationID, ZIMConversationType.PEER,
+    new ZIMMessageReceiptsInfoQueriedCallback() {
+        @Override
+        public void onMessageReceiptsInfoQueried(ArrayList<ZIMMessageReceiptInfo> infos,
+            ArrayList<Long> errorMessageIDs, ZIMError errorInfo) {}
+    });
+
+// (Optional) Query the read / unread (not delivered) / delivered member list of a group message (only for messages sent by yourself, requires 3.1.0+)
+ZIMGroupMessageReceiptMemberListQueryConfig queryConfig = new ZIMGroupMessageReceiptMemberListQueryConfig();
+queryConfig.nextFlag = 0;                                  // Pass 0 initially, then pass the nextFlag returned by the callback
+queryConfig.filterType = ZIMMessageReceiptFilterType.READ; // READ / UNREAD (not delivered) / DELIVERED
+zim.queryGroupMessageReceiptMemberList(message, groupID, 100, queryConfig, // count is at most 100 per page and must be greater than 0
+    new ZIMGroupMessageReceiptMemberListQueriedCallback() {
+        @Override
+        public void onGroupMessageReceiptMemberListQueried(String groupID,
+            ArrayList<ZIMGroupMemberInfo> userList, int nextFlag, ZIMError errorInfo) {
+            // userList: the member list of this page; nextFlag being 0 means all have been fetched
+        }
+    });
+```
+
+:::
+
+
+:::if{props.platform="ios|mac"}
+```objective-c
+// User A sends a message with a receipt (using a one-on-one text message as an example)
+NSString *conversationID = @"xxx";
+ZIMTextMessage *message = [[ZIMTextMessage alloc] init];
+message.message = @"test";
+ZIMMessageSendConfig *sendConfig = [[ZIMMessageSendConfig alloc] init];
+sendConfig.hasReceipt = true;    // Must be true, otherwise the message does not enter the receipt chain
+[self.zim sendMessage:message toConversationID:conversationID conversationType:ZIMConversationTypePeer
+    config:sendConfig notification:nil callback:^(ZIMMessage * _Nonnull message, ZIMError * _Nonnull errorInfo) {}];
+
+// The sender listens for receipt changes (including delivered / read / expired)
+- (void)zim:(ZIM *)zim messageReceiptChanged:(NSArray<ZIMMessageReceiptInfo *> *)infos {
+    // Iterate over infos and update the UI by receiptStatus: DELIVERED delivered / DONE read / EXPIRED grayed out
+}
+- (void)zim:(ZIM *)zim conversationMessageReceiptChanged:(NSArray<ZIMMessageReceiptInfo *> *)infos {
+    // The other party has set the conversation's read receipt (one-on-one chats only)
+}
+
+// User B performs read—method 1: message read (no more than 10 messages per call, only effective for messages in the PROCESSING state)
+NSMutableArray<ZIMMessage *> *messageList = [[NSMutableArray alloc] init];
+[messageList addObject:message];
+[[ZIM getInstance] sendMessageReceiptsRead:messageList conversationID:conversationID
+    conversationType:conversationType callback:^(NSString * _Nonnull conversationID,
+    ZIMConversationType conversationType, NSArray<NSNumber *> * _Nonnull errorMessageIDs, ZIMError * _Nonnull errorInfo) {}];
+
+// Method 2: conversation read (one-on-one chats only, recommended when entering a conversation from the conversation list; not recommended to mix with message read)
+[[ZIM getInstance] sendConversationMessageReceiptRead:conversationID conversationType:conversationType
+    callback:^(NSString * _Nonnull conversationID, ZIMConversationType conversationType, ZIMError * _Nonnull errorInfo) {}];
+
+// (Optional) Query the receipt status, read user count, and unread user count of a batch of messages
+[[ZIM getInstance] queryMessageReceiptsInfoByMessageList:messageList conversationID:conversationID
+    conversationType:conversationType callback:^(NSArray<ZIMMessageReceiptInfo *> * _Nonnull infos,
+    NSArray<NSNumber *> * _Nonnull errorMessageIDs, ZIMError * _Nonnull errorInfo) {}];
+
+// (Optional) Query the read member list of a group message (only for messages sent by yourself)
+ZIMGroupMessageReceiptMemberQueryConfig *queryConfig = [[ZIMGroupMessageReceiptMemberQueryConfig alloc] init];
+queryConfig.nextFlag = 0;
+queryConfig.count = 10;
+[[ZIM getInstance] queryGroupMessageReceiptReadMemberListByMessage:message groupID:groupID config:queryConfig
+    callback:^(NSString * _Nonnull groupID, NSArray<ZIMGroupMemberInfo *> * _Nonnull userList,
+    unsigned int nextFlag, ZIMError * _Nonnull errorInfo) {}];
+```
+:::
+
+
+:::if{props.platform="web"}
+```typescript
+// Send a message with a receipt
+const messageObj: ZIMMessage = { type: 1, message: 'text message with receipt' };
+const config: ZIMMessageSendConfig = {
+  priority: 1,
+  hasReceipt: true,     // Must be true, otherwise the message does not enter the receipt chain
+};
+zim.sendMessage(messageObj, toConversationID, conversationType, config, {
+  onMessageAttached: () => { /* UI shows "sending" */ },
+}).then((res: ZIMMessageSentResult) => { /* Sent successfully */ });
+
+// The sender listens for receipt changes
+zim.on('messageReceiptChanged', (zim: ZIM, data: ZIMMessageReceiptChangedEventResult) => {
+  data.infos.forEach((info) => {
+    switch (info.receiptStatus) {
+      case ZIMMessageReceiptStatus.Delivered: renderDelivered(info.messageID); break;   // Delivered (3.1.0+)
+      case ZIMMessageReceiptStatus.Done:      renderRead(info.messageID); break;        // Read
+      case ZIMMessageReceiptStatus.Expired:   renderExpired(info.messageID); break;     // Expired, gray out the receipt indicator
+      default: break;
+    }
+  });
+});
+// The other party has set the conversation's read receipt (one-on-one chats only)
+zim.on('conversationMessageReceiptChanged', (zim: ZIM, data: ZIMMessageReceiptChangedEventResult) => {
+  refreshConversationReceipt(data);
+});
+
+// The receiving end performs read—method 1: message read
+const pendingList = receivedList.filter((m) => m.receiptStatus === ZIMMessageReceiptStatus.Processing).slice(0, 10);
+zim.sendMessageReceiptsRead(pendingList, conversationID, conversationType);
+// Method 2: conversation read (one-on-one chats only, recommended when entering a conversation from the conversation list)
+zim.sendConversationMessageReceiptRead(conversationID, conversationType);
+```
+
+:::
+
+:::if{props.platform="windows"}
+```cpp
+// User A sends a message with a receipt (using a one-on-one text message as an example)
+using namespace zim;   // ZIM C++ APIs are in the zim namespace
+
+auto message = std::make_shared<ZIMTextMessage>("test");
+ZIMMessageSendConfig sendConfig;
+sendConfig.hasReceipt = true;    // Must be true, otherwise the message does not enter the receipt chain
+ZIM::getInstance()->sendMessage(message, conversationID, ZIM_CONVERSATION_TYPE_PEER, sendConfig,
+    nullptr, [](std::shared_ptr<ZIMMessage> message, const ZIMError &errorInfo) {});
+
+// The sender listens for receipt changes (including delivered / read / expired)
+class ReceiptHandler : public ZIMEventHandler {
+  public:
+    void onMessageReceiptChanged(ZIM *zim, const std::vector<ZIMMessageReceiptInfo> &infos) override {
+        // Iterate over infos and update the UI by receiptStatus: DELIVERED delivered / DONE read / EXPIRED grayed out
+    }
+    void onConversationMessageReceiptChanged(ZIM *zim, const std::vector<ZIMMessageReceiptInfo> &infos) override {
+        // The other party has set the conversation's read receipt (one-on-one chats only)
+    }
+};
+
+// User B performs read—method 1: message read (no more than 10 messages per call, only effective for messages in the PROCESSING state)
+std::vector<std::shared_ptr<ZIMMessage>> messages = {message};
+ZIM::getInstance()->sendMessageReceiptsRead(messages, conversationID, ZIM_CONVERSATION_TYPE_PEER,
+    [](const std::string &conversationID, ZIMConversationType conversationType,
+       const std::vector<long long> &errorMessageIDs, const ZIMError &errorInfo) {});
+
+// Method 2: conversation read (one-on-one chats only, recommended when entering a conversation from the conversation list; not recommended to mix with message read)
+ZIM::getInstance()->sendConversationMessageReceiptRead(conversationID, ZIM_CONVERSATION_TYPE_PEER,
+    [](const std::string &conversationID, ZIMConversationType conversationType,
+       const ZIMError &errorInfo) {});
+
+// (Optional) Query the receipt status, read user count, and unread user count of a batch of messages
+ZIM::getInstance()->queryMessageReceiptsInfo(messages, conversationID, ZIM_CONVERSATION_TYPE_PEER,
+    [](const std::vector<ZIMMessageReceiptInfo> &infos, const std::vector<long long> &errorMessageIDs,
+       const ZIMError &errorInfo) {});
+
+// (Optional) Query the read / unread member list of a group message (only for messages sent by yourself)
+ZIMGroupMessageReceiptMemberQueryConfig queryConfig;
+queryConfig.nextFlag = 0;   // Pass 0 initially, then pass the flag returned by the callback
+queryConfig.count = 10;
+ZIM::getInstance()->queryGroupMessageReceiptReadMemberList(message, groupID, queryConfig,
+    [](const std::string &groupID, const std::vector<ZIMGroupMemberInfo> &userList,
+       unsigned int nextFlag, const ZIMError &errorInfo) {});
+       
+```
+:::
+
+:::if{props.platform="flutter"}
+```dart
+// User A sends a message with a receipt (using a one-on-one text message as an example)
+final message = ZIMTextMessage(message: 'test');
+final sendConfig = ZIMMessageSendConfig()..hasReceipt = true;   // Must be true, otherwise the message does not enter the receipt chain
+ZIM.getInstance()!.sendMessage(message, conversationID, ZIMConversationType.peer, sendConfig);
+
+// The sender listens for receipt changes (including delivered / read / expired)
+ZIMEventHandler.onMessageReceiptChanged = (zim, infos) {
+  for (final info in infos) {
+    switch (info.status) {
+      case ZIMMessageReceiptStatus.delivered: renderDelivered(info.messageID); break;   // Delivered (3.1.0+)
+      case ZIMMessageReceiptStatus.done:      renderRead(info.messageID); break;        // Read
+      case ZIMMessageReceiptStatus.expired:   renderExpired(info.messageID); break;     // Expired, gray out the receipt indicator
+      default: break;
+    }
+  }
+};
+ZIMEventHandler.onConversationMessageReceiptChanged = (zim, infos) {
+  // The other party has set the conversation's read receipt (one-on-one chats only)
+};
+
+// User B performs read—method 1: message read (no more than 10 messages per call, only effective for messages in the PROCESSING state)
+final pendingList = receivedList
+    .where((m) => m.receiptStatus == ZIMMessageReceiptStatus.processing)
+    .take(10)
+    .toList();
+ZIM.getInstance()!.sendMessageReceiptsRead(pendingList, conversationID, ZIMConversationType.peer);
+
+// Method 2: conversation read (one-on-one chats only, recommended when entering a conversation from the conversation list)
+ZIM.getInstance()!.sendConversationMessageReceiptRead(conversationID, ZIMConversationType.peer);
+
+// (Optional) Query the receipt status, read user count, and unread user count of a batch of messages
+ZIM.getInstance()!.queryMessageReceiptsInfo(messages, conversationID, ZIMConversationType.peer)
+    .then((res) {
+  // res.infos: the receipt information list; res.errorMessageIDs: the list of message IDs that failed to query
+});
+
+// (Optional) Query the read / unread member list of a group message (only for messages sent by yourself)
+final queryConfig = ZIMGroupMessageReceiptMemberQueryConfig()
+  ..nextFlag = 0   // Pass 0 initially, then pass the flag returned by the callback
+  ..count = 10;
+ZIM.getInstance()!.queryGroupMessageReceiptReadMemberList(message, groupID, queryConfig)
+    .then((res) {
+  // res.userList: the read member list; res.nextFlag: the flag for the next page
+});
+```
+:::
+
+## FAQ
+
+<Accordion title="I performed a read operation, but the sender shows no response. Why?" defaultOpen="false">
+First check three things—whether hasReceipt was true when the message was sent; whether the message's receiptStatus is PROCESSING (only this state can be set to read); whether the sender and the receiver are in the same conversation (cross-conversation is not allowed).
+
+</Accordion>
+<Accordion title="In a one-on-one chat, why does "delivered" never light up?" defaultOpen="false">
+There are two common causes—the SDK version is lower than 3.1.0, or the "delivered" capability is not enabled (contact ZEGO Technical Support to enable it); the receiver is offline and has not integrated server-side reporting. Note that offline push delivery itself does not equal message delivery.
+
+</Accordion>
+<Accordion title="Can group chats do "conversation read"?" defaultOpen="false">
+No. Conversation read only supports one-on-one chats. Group chats can only use message read, or show "who has read" through the group member list capability. In group chats, the condition for "delivered" to transition is that all group members have received the message and some members are still unread.
+
+</Accordion>
+<Accordion title="Why did the receipt status change after the message sat for a while?" defaultOpen="false">
+The receipt validity period is 7 days. After that, it transitions to "expired", and read operations are no longer supported. It is recommended that the UI layer gray out or remove expired receipts.
+
+</Accordion>
+<Accordion title="Can custom messages have read receipts?" defaultOpen="false">
+Yes. Custom messages can carry receipts just like text, image, file, audio, and video messages, and combined messages are also supported; only signaling messages and barrage messages are not supported (the business side needs to implement the "read" semantics separately).
+</Accordion>
+<Accordion title="When does readTime have a value?" defaultOpen="false">
+On the sender side, it has a value only when all members in the conversation have read it, which is the server timestamp when the last member read it; on the receiver side, it is the server timestamp when the message read call succeeds; both being 0 means the conditions are not met yet. readTime does not support "conversation read" and has been supported since 2.22.0.
+
+</Accordion>
