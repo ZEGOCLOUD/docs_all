@@ -1,0 +1,40 @@
+name: PR 文本审核
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+    # 由脚本分页筛选文档，避免 paths 只检查前 300 个文件。
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  review:
+    if: >-
+      github.event.pull_request.draft == false &&
+      (github.event.action != 'edited' || github.event.changes.base != null)
+    concurrency:
+      group: agent-review-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # 提示型审核，不作为合并门禁。
+    continue-on-error: true
+    steps:
+      # Fork 也只能运行目标仓库 main 上的审核脚本，禁止检出 PR 代码。
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.event.pull_request.base.sha }}
+          sparse-checkout: .scripts/review/review-pr.js
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: 审核文档并更新评论
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REVIEW_SERVICE_URL: ${{ vars.REVIEW_SERVICE_URL }}
+          REVIEW_API_TOKEN: ${{ secrets.REVIEW_API_TOKEN }}
+        run: node .scripts/review/review-pr.js
