@@ -1,0 +1,234 @@
+---
+date: "2026-10-10"
+---
+
+# Message Resend
+---
+
+## Overview
+
+Users operate in complex and ever-changing network environments, where weak networks, disconnections, and network switches are hard to avoid entirely. When a message fails to be sent due to a network exception, treating it as an outright failure and leaving it to the user lowers the message delivery rate and communication experience.
+
+The ZIM SDK supports a two-layer retry mechanism of **automatic resend + manual resend**: the SDK automatically compensates for transient network exceptions such as brief interruptions, while prolonged network unavailability is left to the user's active decision.
+
+<Warning title="Warning">
+This feature requires SDK 2.20.0 or later.
+</Warning>
+
+## Implementation
+
+### ZIM Message Resend Mechanism
+```mermaid
+graph TD
+    %% Define node styles
+    classDef default fill:#f9f9f9,stroke:#333,stroke-width:1px,color:#333;
+    classDef normalNode fill:#f4f1ea,stroke:#d1c8b8,rx:5px,ry:5px;
+    classDef autoNode fill:#dbe9f6,stroke:#8cb8d4,rx:5px,ry:5px;
+    classDef manualNode fill:#faebd7,stroke:#e0b88e,rx:5px,ry:5px;
+    classDef decisionNode fill:#ffffff,stroke:#333;
+    classDef successNode fill:#dbe9f6,stroke:#8cb8d4,rx:5px,ry:5px;
+    classDef errorNode fill:#f4f1ea,stroke:#d1c8b8,rx:5px,ry:5px;
+
+    %% Node definitions
+    A["User sends a message<br>sendMessage API"]:::normalNode
+    B{"Network reachable?"}:::decisionNode
+    C["Message delivered<br>invisible to the peer"]:::successNode
+    D["SDK automatic resend (interval retry)<br>system compensation, invisible to the peer"]:::autoNode
+    E["Concurrency constraint<br>during automatic resend<br>manual resend -> parameter error<br>(entry disabled / hidden)"]:::normalNode
+    F{"Network recovered within the window?"}:::decisionNode
+    G["Automatically delivered<br>invisible to the peer"]:::successNode
+    H["Returns 'send failed'<br>client shows the resend entry"]:::normalNode
+    I{"Manual resend triggered?"}:::decisionNode
+    J["Keep the failed state"]:::normalNode
+    K["Manual resend<br>isRetrySend = true"]:::manualNode
+    L{"Sent successfully?"}:::decisionNode
+    M["Moved to the end of the conversation<br>received normally by the peer"]:::successNode
+    N["Error reported / cached locally"]:::errorNode
+
+    %% Connections
+    A --> B
+    B -- Network reachable --> C
+    B -- Network exception --> D
+    E -.-> D
+    D --> F
+    F -- Recovered within the window --> G
+    F -- Window exhausted --> H
+    H --> I
+    I -- No --> J
+    I -- Yes --> K
+    K --> L
+    L -- Success --> M
+    L -- Failure --> N
+```
+
+### Automatic Resend
+
+- When the user sends a one-on-one or group message and a network interruption occurs, the SDK automatically retries multiple times at fixed intervals within the "network recovery waiting time" window;
+- The default waiting window is **30 seconds**: if the network recovers within the window, the message is delivered automatically, and the peer user is unaware of it;
+- If retries within the window are exhausted without success, a "message send failed" state is returned and handed over to the upper-layer business logic;
+- Default retry mechanism: interval retry, with a retry interval of about 10 seconds, a maximum of 3 retries, and a cumulative wait of about 30 seconds.
+
+The retry interval, retry count, and network recovery waiting time (retry timeout) are all managed uniformly by ZEGO cloud control configuration, and can be adjusted without releasing a new version. To adjust the retry policy, contact ZEGO Technical Support.
+
+### Manual Resend
+
+- Manual resend targets **the "send failed" message object from the send flow**: when a message fails to be sent, the original message is still kept by the business layer (or exists in the business local message list), so no re-query is needed;
+- Call sendMessage again and pass in that failed message object;
+- Set config.isRetrySend to true;
+- Listen for the send callback to get the final send result.
+
+After a successful manual resend, the message will be sorted to the last position of the conversation (ordered by the actual delivery time). For example: if the current order is A (succeeded), B (failed), C (succeeded), after B is successfully resent, the order becomes A, C, B.
+
+### Concurrency Constraint
+
+When the SDK is in the middle of an automatic resend, if the user initiates a manual resend at the same time, the sendMessage API call will fail and return a parameter error. The client should disable or hide the manual resend entry during automatic resend, and only reopen it to the user after the automatic resend ends (either success or failure).
+## Integration Best Practices
+
+- **Unify the SDK version**: make sure all clients integrate ZIM SDK ≥ 2.20.0; earlier versions do not support isRetrySend.
+- **Reuse the original failed message object**: directly use the failed message object from the send flow when resending; the business layer must not rebuild the message object, otherwise the message ID will change and the ordering and read-receipt chain will be broken.
+- **A resent message with receipt must also set hasReceipt = true**: the receipt state of a resent message is taken from the config passed in this time, not from the original message. Omitting it will take the message out of the receipt chain (receiptStatus is reset to NONE), and its read state will no longer be updated.
+- **Define a clear UI state machine**: sending → automatic resending (disable / hide the manual button) → failed (show the "Resend" entry) → failed again (report an error or cache locally).
+- **Avoid concurrency conflicts**: during SDK automatic resend, disable the manual resend entry or show a "resending" hint to avoid parameter errors.
+- **Keep the retry policy in the cloud**: the retry interval, count, and timeout are all configured in the cloud by ZEGO Technical Support; the business side requests adjustments based on scenarios.
+- **Establish quality metrics**: track metrics such as automatic resend success rate, manual resend success rate, and average first-delivery time to support continuous policy optimization.
+- **Be transparent to users**: give clear, understandable hints in states such as "send failed" and "resending".
+
+## Sample Code
+
+:::if{props.platform=undefined}
+```java
+// Resend a one-on-one chat message: reuse the "send failed" message object held in the send flow
+String toConversationID = "xxxx";
+ZIMConversationType conversationType = ZIMConversationType.PEER; // One-on-one: PEER, group: GROUP, room: ROOM
+
+ZIMMessageSendConfig config = new ZIMMessageSendConfig();
+config.priority = ZIMMessagePriority.LOW; // Low (default)/medium/high
+config.isRetrySend = true;                // Must be set to true, indicating this message is being resent
+
+config.hasReceipt = true; // Key point: the receipt state of a resent message is taken from the config passed in this time. When the original message has a receipt, this must be set as well, otherwise the message leaves the receipt chain
+
+zim.sendMessage(failedMessage, toConversationID, conversationType, config, new ZIMMessageSentFullCallback() {
+    @Override
+    public void onMessageAttached(ZIMMessage message) {}
+
+    @Override
+    public void onMessageSent(ZIMMessage message, ZIMError errorInfo) {
+        // Listen for the send callback to get the final send result
+    }
+
+    @Override
+    public void onMediaUploadingProgress(ZIMMediaMessage message, long currentFileSize, long totalFileSize) {}
+
+    @Override
+    public void onMultipleMediaUploadingProgress(ZIMMultipleMessage message, long currentFileSize,
+        long totalFileSize, int messageInfoIndex, long currentIndexFileSize, long totalIndexFileSize) {}
+});
+```
+
+:::
+
+
+:::if{props.platform="ios|mac"}
+```objective-c
+// Resend a one-on-one chat message: reuse the "send failed" message object held in the send flow
+NSString *toConversationID = @"xxxx";
+ZIMConversationType conversationType = ZIMConversationTypePeer;
+
+ZIMMessageSendConfig *config = [[ZIMMessageSendConfig alloc] init];
+config.priority = ZIMMessagePriorityLow;
+config.isRetrySend = true;   // Must be set to true, indicating this message is being resent
+
+[self.zim sendMessage:failedMessage
+     toConversationID:toConversationID
+     conversationType:conversationType
+               config:config
+         notification:nil
+             callback:^(ZIMMessage * _Nonnull message, ZIMError * _Nonnull errorInfo) {
+    // Listen for the send callback to get the final send result
+}];
+```
+
+:::
+
+
+:::if{props.platform="web"}
+
+```typescript
+// Resend a one-on-one text message: reuse the failed message object held in the send flow
+const toConversationID = '';                    // Peer userID
+const conversationType = 0;                     // One-on-one: 0, group: 2, room: 1
+
+const config: ZIMMessageSendConfig = {
+  priority: 1,                                  // Low (default): 1, medium: 2, high: 3
+  isRetrySend: true,                            // Must be set to true, indicating this message is being resent
+};
+
+const notification: ZIMMessageSendNotification = {
+  onMessageAttached: (message: ZIMMessage) => {},
+};
+
+const failedMessage: ZIMMessage = getFailedMessageFromSendFlow();   // The original message object held by the business side when the send failed (from the current send flow)
+
+zim.sendMessage(failedMessage, toConversationID, conversationType, config, notification)
+  .then((res: ZIMMessageSentResult) => { /* Sent successfully */ })
+  .catch((err: ZIMError) => { /* Send failed */ });
+```
+
+:::
+
+:::if{props.platform="windows"}
+```cpp
+// Resend a one-on-one chat message: reuse the "send failed" message object held in the send flow
+using namespace zim;   // ZIM C++ APIs are in the zim namespace
+
+std::string toConversationID = "xxxx";
+ZIMConversationType conversationType = ZIM_CONVERSATION_TYPE_PEER; // One-on-one: PEER, group: GROUP, room: ROOM
+
+ZIMMessageSendConfig config;
+config.priority = ZIM_MESSAGE_PRIORITY_LOW; // Low (default)/medium/high
+config.isRetrySend = true;                  // Must be set to true, indicating this message is being resent
+
+ZIM::getInstance()->sendMessage(failedMessage, toConversationID, conversationType, config,
+    nullptr, [](std::shared_ptr<ZIMMessage> message, const ZIMError &errorInfo) {
+        // Listen for the send callback to get the final send result
+    });
+```
+:::
+
+:::if{props.platform="flutter"}
+```dart
+// Resend a one-on-one text message: reuse the failed message object held in the send flow
+const toConversationID = '';                    // Peer userID
+const conversationType = 0;                     // One-on-one: 0, group: 2, room: 1
+
+const config: ZIMMessageSendConfig = {
+  priority: 1,                                  // Low (default): 1, medium: 2, high: 3
+  isRetrySend: true,                            // Must be set to true, indicating this message is being resent
+};
+
+const notification: ZIMMessageSendNotification = {
+  onMessageAttached: (message: ZIMMessage) => {},
+};
+
+const failedMessage: ZIMMessage = getFailedMessageFromSendFlow();   // The original message object held by the business side when the send failed (from the current send flow)
+
+zim.sendMessage(failedMessage, toConversationID, conversationType, config, notification)
+  .then((res: ZIMMessageSentResult) => { /* Sent successfully */ })
+  .catch((err: ZIMError) => { /* Send failed */ });
+```
+:::
+
+## FAQ
+
+<Accordion title="After a successful manual resend, the message order changes. Does this affect the peer's understanding?" defaultOpen="false">
+Messages are sorted by the actual delivery time. After a manually resent message succeeds and its timestamp is updated, it naturally moves to the end, which matches the user's intuition that "messages sent later appear below".
+
+</Accordion>
+<Accordion title="Can I modify the content of the original failed message and then resend it?" defaultOpen="false">
+To send new content, use the normal sendMessage flow (keep isRetrySend at its default) instead of the "resend" semantics; the original failed message is recommended to be marked as "revoked" in the UI or no longer resent.
+
+</Accordion>
+<Accordion title="If the user leaves the conversation or kills the process before the network recovers, what happens to the undelivered message?" defaultOpen="false">
+After the app is reactivated and the network recovers, restore the failed message object from the business local message list (local conversation data) and guide the user to manually resend it; there is no need to rebuild the send object through a history message query.
+
+</Accordion>

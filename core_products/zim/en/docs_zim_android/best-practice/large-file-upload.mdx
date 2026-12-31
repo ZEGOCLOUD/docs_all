@@ -1,0 +1,761 @@
+---
+date: "2026-11-09"
+---
+
+# Large File Upload and Resumable Upload
+---
+
+## Overview
+
+In scenarios such as collaborative office and online education, users need to send and receive large files such as installation packages, course videos, and design source files via IM. Since **3.2.0**, the ZIM SDK has raised the size limit for file, video, and audio messages to 1 GB, and added an optional resumable upload capability to reduce the transmission cost of repeated uploads on weak networks.
+
+This article takes file and video messages as the main examples to introduce the integration of pre-send checks, upload progress, canceling sending, failure recovery, and downloading on the receiving end.
+
+## Prerequisites and Scope
+
+- The ZIM SDK **3.2.0 or later** has been integrated and logged in as described in [Quick Start](../Send%20and%20receive%20messages.mdx).
+- During sending, resuming, and resending, the local file must remain accessible; do not clean up temporary files in advance.
+- Before sending a message to a group or room, the sender must have joined that group or room.
+
+The size limits for each type of rich media message are as follows. If the business side has pre-send checks, they need to be adjusted in sync with the SDK version.
+
+| Message type | Before 3.2.0 | 3.2.0 and later | Format and other requirements |
+| --- | --- | --- | --- |
+| File | 100 MB | 1 GB | No format restriction |
+| Video | 100 MB | 1 GB | MP4, MOV; playback duration must be filled in; getting the first-frame width and height requires H.264 or H.265 encoding |
+| Audio | 6 MB | 1 GB | MP3, M4A; duration no more than 300 seconds |
+| Image | 10 MB | 20 MB | For supported formats, refer to [Send and Receive Messages](../Guides/Messaging/Send%20and%20receive%20messages.mdx#message-types) |
+
+Media files in combined messages follow the size and format limits of the corresponding types. For version changes, refer to the [ZIM release notes](../Client%20SDKs/ZIM%20release%20notes.mdx#version-320).
+
+## Implementation
+
+### Select the File Sending Method
+
+| Method-20% | Upload and delivery behavior | Responsibility for maintaining the download URL |
+| --- | --- | --- |
+| Local file sending | Set `fileLocalPath`; the SDK uploads the file to the ZEGO server, generates a download URL, and delivers it with the message | After a successful send, get `fileDownloadUrl` from the message object in the callback. Both parties can download the file with this URL; the sender deleting the local file does not affect the successfully sent message |
+| Direct network file sending | Set `fileDownloadUrl`; the SDK only passes the URL through, without relaying through the ZEGO server, and does not generate a new download URL | The business side ensures the URL is accessible on the public network, and handles loading failures and broken links |
+
+<Note title="Note">
+When both the local path and the network URL are set, the SDK gives priority to the network URL. When the local file needs to be uploaded by the SDK, do not fill in `fileDownloadUrl`.
+</Note>
+
+### Upload Progress and Send Result
+
+The sending chain of a local file is: **pre-send check → SDK uploads the file → generates the download URL → delivers the message → returns the send result**.
+
+1. Pre-check the file size, readability, and conversation permission, and prompt in advance for scenarios that are bound to fail.
+2. Call [sendMessage](@sendMessage) to send, save the message object in `onMessageAttached` for status updates and canceling the send.
+3. Update the progress bar in `onMediaUploadingProgress`, and provide a cancel entry at the same time.
+4. Confirm success and get the download URL from the send result callback. **An upload progress reaching 100% does not mean the message was sent successfully**; the UI must not be marked as sent based on progress alone.
+
+For combined messages, use `onMultipleMediaUploadingProgress` to get the overall and per-file upload progress:
+
+| Parameter | Meaning |
+| --- | --- |
+| currentFileSize / totalFileSize | Uploaded bytes / total bytes of all media files in the combined message |
+| messageInfoIndex | The index of the current media file in the combined message content |
+| currentIndexFileSize / totalIndexFileSize | Uploaded bytes / total bytes of the current media file |
+
+The business side can show the progress of each file by index to help locate problems. The progress callback itself does not mean that an individual sub-file supports independent resending; the recovery method after a failure needs to be handled based on the specific API capabilities.
+
+### Interruption Recovery and Resumable Upload
+
+Since SDK 3.2.0, an optional resumable upload capability for media files has been provided, associated with the `sendMessage` API. After a weak-network interruption, prioritize resuming to reuse the uploaded part; when recovery is not possible, provide a resend entry for the user. For object reuse, configuration, and concurrency constraints of regular message resending, refer to [Message Resend](./message-resend.mdx).
+
+<Note title="Note">
+For the specific parameters for enabling resumable upload, the platform support scope, and recovery conditions, contact ZEGO Technical Support to confirm. The regular sending examples below do not include resumable upload configuration, and must not be taken as resumable upload being enabled.
+</Note>
+
+Before recovery, check the following conditions:
+
+- **The file is still accessible**: keep the local file and business-side records after an upload failure, until the send succeeds or the user confirms giving up.
+- **The error is retryable**: for parameter errors (such as 6000001), fix the parameters first; only network-type errors enter the resuming or retry flow, and other errors are handled by error code.
+- **The upload task is still recoverable**: when local records are lost or the file is cleaned up, do not promise to continue from the original progress.
+
+:::if{props.platform="web"}
+<Warning title="Web page lifecycle limitation">
+Refreshing or closing the page interrupts the upload; the SDK cannot continue the upload task after the page is destroyed. Resumable upload does not mean automatic recovery across page lifecycles. It is recommended to prompt the user through `beforeunload` while sending.
+</Warning>
+:::
+
+### Cancel the Upload
+
+When the user actively clicks cancel, call [cancelSendingMessage](@cancelSendingMessage) during the file upload. This API has been supported since 2.22.0 and applies to messages containing local media files; after a successful cancellation, the message state becomes "send failed".
+
+Canceling a combined message terminates the sending of the whole message, including the text in it. If the user may still retry, keep the local file; only clean it up after the user confirms giving up. For details, refer to [Cancel sending a media message](../Guides/Messaging/Cancel%20sending%20message.mdx).
+
+### Receiving-end Download and Local File Fallback
+
+After receiving a media message, first show the file information and download entry, and download upon user action, to avoid large files automatically consuming data.
+
+- On native ends such as Android and iOS, when the file needs to be saved locally, call `downloadMediaFile` to download the original file, and handle the download progress and result.
+- On the Web, directly use `fileDownloadUrl` on the message to provide the download entry.
+- In direct network file sending mode, link validity is the responsibility of the business side, which should provide re-acquisition or an alternative download source after a link expires.
+
+## Implement Large File Upload
+
+The following examples use a logged-in `zim` instance, taking a one-on-one file message as an example. The selected file, `conversationID`, and functions such as progress rendering, error handling, and URL saving are provided by the business side; UI updates need to be switched to the corresponding platform's UI thread. For video messages, use the corresponding video message type and fill in the playback duration.
+
+### Send a File and Listen for Progress
+
+:::if{props.platform=undefined}
+```java
+// 1. Pre-send check to intercept scenarios that are bound to fail
+File file = selectedFile;
+final long FILE_MAX = 1024L * 1024 * 1024;   // 1 GB since 3.2.0; 100 MB before 3.2.0
+if (!file.isFile() || !file.canRead() || file.length() > FILE_MAX) {
+    showTip("File is inaccessible or exceeds the size limit");
+    return;
+}
+
+// 2. Send and monitor the progress (for large files, be sure to provide progress and a cancel entry)
+ZIMFileMessage message = new ZIMFileMessage(file.getAbsolutePath());
+ZIMMessageSendConfig sendConfig = new ZIMMessageSendConfig();
+sendConfig.priority = ZIMMessagePriority.HIGH;
+
+zim.sendMessage(message, conversationID, ZIMConversationType.PEER, sendConfig, new ZIMMessageSentFullCallback() {
+    @Override
+    public void onMessageAttached(ZIMMessage message) {
+        // Save this message object for the user to cancel during the upload
+        saveSendingMessage(message);
+    }
+
+    @Override
+    public void onMediaUploadingProgress(ZIMMediaMessage message, long currentFileSize, long totalFileSize) {
+        renderProgress(currentFileSize, totalFileSize);
+    }
+
+    @Override
+    public void onMessageSent(ZIMMessage message, ZIMError errorInfo) {
+        if (errorInfo.code == ZIMErrorCode.SUCCESS) {
+            // Get the server download URL after a successful send
+            saveDownloadUrl(((ZIMFileMessage) message).getFileDownloadUrl());
+        } else {
+            // The business side distinguishes errors: fix parameter errors first, then provide a resume or retry entry for network-type errors
+            handleSendError(message, errorInfo);
+        }
+    }
+});
+```
+:::
+
+:::if{props.platform="ios|mac"}
+```objc
+// 1. Pre-send check to intercept scenarios that are bound to fail
+NSURL *fileURL = selectedFileURL;
+unsigned long long fileSize = getFileSize(fileURL); // The business side reads the file size in bytes
+if (fileSize > 1024ULL * 1024 * 1024) {   // 1 GB since 3.2.0; 100 MB before 3.2.0
+    showTip(@"File exceeds the size limit");
+    return;
+}
+
+// 2. Send and monitor the progress (for large files, be sure to provide progress and a cancel entry)
+ZIMFileMessage *fileMsg = [[ZIMFileMessage alloc] init];
+// Fill in the local path in UTF-8 format
+fileMsg.fileLocalPath = fileURL.path;
+// Use local upload; do not fill in the network URL.
+fileMsg.fileDownloadUrl = @"";
+
+ZIMMessageSendConfig *sendConfig = [[ZIMMessageSendConfig alloc] init];
+sendConfig.priority = ZIMMessagePriorityHigh;
+
+ZIMMessageSendNotification *notification = [[ZIMMessageSendNotification alloc] init];
+notification.onMessageAttached = ^(ZIMMessage * _Nonnull message) {
+    saveSendingMessage(message); // The business side saves the message object for canceling during the upload
+};
+notification.onMediaUploadingProgress = ^(ZIMMediaMessage * _Nonnull message, unsigned long long currentFileSize, unsigned long long totalFileSize) {
+    renderProgress(currentFileSize, totalFileSize);
+};
+
+[[ZIM getInstance] sendMessage:fileMsg toConversationID:conversationID conversationType:ZIMConversationTypePeer config:sendConfig notification:notification callback:^(ZIMMessage * _Nonnull message, ZIMError * _Nonnull errorInfo) {
+    if (errorInfo.code == 0) {
+        // Get the server download URL after a successful send.
+        saveDownloadUrl([(ZIMFileMessage *)message fileDownloadUrl]);
+    } else {
+        handleSendError(message, errorInfo); // Classify the error first, then decide whether to retry
+    }
+}];
+```
+:::
+
+:::if{props.platform="web"}
+```typescript
+const file = selectedFile; // The File object returned by the file picker
+const FILE_MAX = 1024 * 1024 * 1024;   // 1 GB since 3.2.0; 100 MB before 3.2.0
+
+// 1. Pre-send check to intercept scenarios that are bound to fail
+if (file.size > FILE_MAX) {
+  showTip('File exceeds the size limit');
+  return;
+}
+
+const fileMessage: ZIMMessage = {
+  type: 12,                  // 12 = file message; 14 = video message
+  fileLocalPath: file,
+};
+
+// 2. Send and monitor the progress (for large files, be sure to provide progress and a cancel entry)
+let sendingMessage: ZIMMessage; // Save the message object from the SDK callback
+const notification: ZIMMessageSendNotification = {
+  onMessageAttached: (message) => { sendingMessage = message; },
+  onMediaUploadingProgress: (message, currentFileSize, totalFileSize) => {
+    if (totalFileSize > 0) renderProgress(currentFileSize / totalFileSize);
+  },
+};
+
+zim.sendMessage(fileMessage, conversationID, 0, { priority: 1 }, notification) // 0 = one-on-one
+  .then((res) => {
+    // Get the server download URL after a successful send.
+    saveDownloadUrl(res.message.fileDownloadUrl);
+  })
+  .catch((err: ZIMError) => {
+    // Classify the error first: fix parameter errors before resending; only network-type errors enter the resume or retry flow
+    handleSendError(sendingMessage || fileMessage, err);
+  });
+```
+:::
+
+:::if{props.platform="windows"}
+```cpp
+#include <atomic>
+#include <fstream>
+#include <memory>
+#include <string>
+
+#include "ZIM.h"
+
+namespace {
+
+constexpr unsigned long long kFileMaxBytes = 1024ULL * 1024ULL * 1024ULL;
+
+unsigned long long GetLocalFileSize(const std::string& path) {
+    std::ifstream file(path.c_str(), std::ios::binary | std::ios::ate);
+    if (!file.is_open()) {
+        return 0;
+    }
+    const auto size = static_cast<std::streamoff>(file.tellg());
+    return size > 0 ? static_cast<unsigned long long>(size) : 0;
+}
+
+} // namespace
+
+void SendLargeFile(zim::ZIM* zim,
+                   const std::string& conversationID,
+                   zim::ZIMConversationType conversationType,
+                   const std::string& localPath,
+                   std::shared_ptr<std::atomic_bool> userClickedCancel) {
+    if (!userClickedCancel) {
+        return;
+    }
+
+    // 1. Pre-send check to intercept scenarios that are bound to fail
+    const auto fileSize = GetLocalFileSize(localPath);
+    if (fileSize == 0) {
+        // The file does not exist / is empty
+        return;
+    }
+    if (fileSize > kFileMaxBytes) {
+        // Over 1 GB, prompt directly, do not initiate the send
+        return;
+    }
+
+    // 2. Construct the file message
+    auto message = std::make_shared<zim::ZIMFileMessage>(localPath);
+
+    zim::ZIMMessageSendConfig sendConfig;
+    sendConfig.priority = zim::ZIM_MESSAGE_PRIORITY_HIGH;
+
+    // The caller creates an independent flag for each send, set to true when the user clicks cancel.
+    // The ZIM instance must remain valid until all sending and cancel callbacks have ended.
+    // cancelRequested is only used to prevent repeated cancellations in progress callbacks.
+    auto cancelRequested = std::make_shared<std::atomic_bool>(false);
+
+    auto notification = std::make_shared<zim::ZIMMessageSendNotification>();
+
+    notification->onMessageAttached =
+        [](std::shared_ptr<zim::ZIMMessage> attachedMessage) {
+            (void)attachedMessage;
+            // UI: show "sending"
+        };
+
+    notification->onMediaUploadingProgress =
+        [zim, userClickedCancel, cancelRequested](
+            std::shared_ptr<zim::ZIMMediaMessage> mediaMessage,
+            unsigned long long currentFileSize,
+            unsigned long long totalFileSize) {
+            (void)currentFileSize;
+            (void)totalFileSize;
+            // UI: renderProgress(currentFileSize, totalFileSize)
+
+            // While the file is uploading, the user clicks cancel
+            if (userClickedCancel->load() && !cancelRequested->exchange(true)) {
+                zim->cancelSendingMessage(
+                    mediaMessage, zim::ZIMSendingMessageCancelConfig(),
+                    [](const zim::ZIMError& errorInfo) {
+                        // errorInfo.code == 0: the cancel instruction succeeded;
+                        // the message state then becomes send failed
+                    });
+            }
+        };
+
+    // Combined message: use this when per-file progress is needed
+    notification->onMultipleMediaUploadingProgress =
+        [](std::shared_ptr<zim::ZIMMultipleMessage> multipleMessage,
+           unsigned long long currentFileSize,
+           unsigned long long totalFileSize,
+           unsigned int messageInfoIndex,
+           unsigned long long currentIndexFileSize,
+           unsigned long long totalIndexFileSize) {
+            (void)multipleMessage;
+            (void)currentFileSize;
+            (void)totalFileSize;
+            (void)messageInfoIndex;
+            (void)currentIndexFileSize;
+            (void)totalIndexFileSize;
+            // messageInfoIndex is used to locate the specific file that failed / is uploading
+        };
+
+    // 3. Send and monitor the result
+    zim->sendMessage(
+        message, conversationID, conversationType, sendConfig, notification,
+        [](std::shared_ptr<zim::ZIMMessage> sentMessage,
+           const zim::ZIMError& errorInfo) {
+            if (errorInfo.code == zim::ZIM_ERROR_CODE_SUCCESS) {
+                auto fileMessage =
+                    std::static_pointer_cast<zim::ZIMFileMessage>(sentMessage);
+                if (fileMessage) {
+                    // Sent successfully: persist fileMessage->fileDownloadUrl
+                    // saveDownloadUrl(fileMessage->fileDownloadUrl);
+                }
+                return;
+            }
+
+            if (errorInfo.code ==
+                zim::ZIM_ERROR_CODE_COMMON_MODULE_PARAMS_INVALID) {
+                // 6000001: parameter error (empty message, sending to self, etc.), no retry
+            } else if (errorInfo.code ==
+                       zim::ZIM_ERROR_CODE_MESSAGE_MODULE_FILE_SIZE_INVALID) {
+                // 6000214: file size exceeds the limit, no retry
+            } else if (errorInfo.code ==
+                       zim::ZIM_ERROR_CODE_MESSAGE_MODULE_FILE_DURATION_INVALID) {
+                // 6000215: audio/video duration exceeds the limit, no retry
+            } else if (errorInfo.code ==
+                       zim::ZIM_ERROR_CODE_MESSAGE_MODULE_FILE_TYPE_UNSUPPORTED) {
+                // 6000213: file type/format not supported, no retry
+            } else if (errorInfo.code ==
+                           zim::ZIM_ERROR_CODE_MESSAGE_MODULE_SEND_MESSAGE_FAILED ||
+                       errorInfo.code ==
+                           zim::ZIM_ERROR_CODE_MESSAGE_MODULE_TARGET_DOES_NOT_EXIST ||
+                       errorInfo.code ==
+                           zim::ZIM_ERROR_CODE_MESSAGE_MODULE_SEND_MESSAGE_FAILED_FOR_CANCELLED ||
+                       errorInfo.code ==
+                           zim::ZIM_ERROR_CODE_MESSAGE_MODULE_FILE_ERROR ||
+                       errorInfo.code ==
+                           zim::ZIM_ERROR_CODE_MESSAGE_MODULE_FILE_NOT_EXIST ||
+                       errorInfo.code ==
+                           zim::ZIM_ERROR_CODE_MESSAGE_MODULE_FILE_SERVER_ERROR) {
+                // 6000203 / 6000204 / 6000206 / 6000210 / 6000211 / 6000212:
+                // business, file, or user-cancel type errors; handle by error code, do not wait for resuming.
+            } else if (errorInfo.code ==
+                           zim::ZIM_ERROR_CODE_NETWORK_MODULE_NETWORK_ERROR ||
+                       errorInfo.code ==
+                           zim::ZIM_ERROR_CODE_NETWORK_MODULE_REQUEST_TIMEOUT) {
+                // The final callback returns a network error: keep the local file, and provide a resend entry.
+            } else {
+                // Other errors: handle by error code; do not treat all as network errors.
+            }
+        });
+}
+```
+
+When sending a video, pass in the video duration, and replace the message type and the type conversion in the success callback.
+
+```cpp
+// In SendLargeFile, replace:
+// auto message = std::make_shared<zim::ZIMFileMessage>(localPath);
+// with:
+auto message = std::make_shared<zim::ZIMVideoMessage>(localPath, durationSeconds);
+// durationSeconds is the video duration (seconds) and must be filled in.
+// In the send success callback, replace ZIMFileMessage with ZIMVideoMessage to get fileDownloadUrl.
+```
+:::
+:::if{props.platform="flutter"}
+```dart
+import 'dart:io';
+
+import 'package:zego_zim/zego_zim.dart';
+
+const int kFileMaxBytes = 1024 * 1024 * 1024;
+
+/// A cancel flag shared between the business-side UI and the progress callback.
+/// The caller creates and holds this object; the UI cancel button sets userClickedCancel = true.
+class UploadCancelToken {
+  bool userClickedCancel = false;
+  bool cancelRequested = false;
+}
+
+Future<void> sendLargeFile(
+  String conversationID,
+  String localPath,
+  UploadCancelToken cancelToken,
+) async {
+  // 1. Pre-send check
+  final file = File(localPath);
+  if (!await file.exists()) {
+    return;
+  }
+  final fileSize = await file.length();
+  if (fileSize == 0) {
+    // Empty file, do not initiate the send
+    return;
+  }
+  if (fileSize > kFileMaxBytes) {
+    // Over 1 GB, prompt directly
+    return;
+  }
+
+  final zim = ZIM.getInstance();
+  if (zim == null) {
+    return;
+  }
+
+  // 2. Construct the file message
+  final message = ZIMFileMessage(localPath);
+
+  final sendConfig = ZIMMessageSendConfig()
+    ..priority = ZIMMessagePriority.high;
+
+  final notification = ZIMMessageSendNotification(
+    onMessageAttached: (ZIMMessage attachedMessage) {
+      // UI: show "sending"
+    },
+    onMediaUploadingProgress: (
+      ZIMMediaMessage mediaMessage,
+      int currentFileSize,
+      int totalFileSize,
+    ) {
+      // UI: renderProgress(currentFileSize, totalFileSize)
+
+      // While the file is uploading, the user clicks cancel
+      if (cancelToken.userClickedCancel && !cancelToken.cancelRequested) {
+        cancelToken.userClickedCancel = false;
+        cancelToken.cancelRequested = true;
+        zim
+            .cancelSendingMessage(
+              mediaMessage,
+              ZIMSendingMessageCancelConfig(),
+            )
+            .then((_) {
+              // Cancel succeeded: the message state will become send failed
+            })
+            .catchError((Object error) {
+              // Allow the user to click cancel again when the cancellation fails
+              cancelToken.cancelRequested = false;
+              if (error is ZIMError && error.code == 6000207) {
+                // Currently not uploading
+              } else {
+                // Other errors: handle by error code
+              }
+            });
+      }
+    },
+    onMultipleMediaUploadingProgress: (
+      ZIMMultipleMessage multipleMessage,
+      int currentFileSize,
+      int totalFileSize,
+      int messageInfoIndex,
+      int currentIndexFileSize,
+      int totalIndexFileSize,
+    ) {
+      // Combined message: messageInfoIndex locates the specific file
+    },
+  );
+
+  // 3. Send and monitor the result
+  try {
+    final sentResult = await zim.sendMessage(
+      message,
+      conversationID,
+      ZIMConversationType.peer,
+      sendConfig,
+      notification,
+    );
+
+    final sentMessage = sentResult.message;
+    if (sentMessage is ZIMFileMessage) {
+      // Sent successfully: the business side persists sentMessage.fileDownloadUrl
+      // saveDownloadUrl(sentMessage.fileDownloadUrl);
+    }
+  } catch (e) {
+    if (e is ZIMError) {
+      if (e.code == 6000001) {
+        // Parameter error (empty message, sending to self, etc.), no retry
+      } else if (e.code == 6000214) {
+        // File size exceeds the limit, no retry
+      } else if (e.code == 6000215) {
+        // Audio/video duration exceeds the limit, no retry
+      } else if (e.code == 6000213) {
+        // File type/format not supported, no retry
+      } else {
+        // Other errors: handle by error code; do not treat all as network errors.
+      }
+    } else {
+      rethrow;
+    }
+  }
+}
+```
+
+When sending a video, pass in the video duration, and replace the message type and the type conversion in the success callback.
+
+```dart
+// In sendLargeFile, replace:
+// final message = ZIMFileMessage(localPath);
+// with:
+final message = ZIMVideoMessage(
+  localPath,
+  videoDuration: durationSeconds,
+);
+// durationSeconds is the video duration (seconds) and must be filled in.
+// In the send success callback, replace ZIMFileMessage with ZIMVideoMessage to get fileDownloadUrl.
+```
+:::
+
+### Cancel the Upload upon User Action
+
+Save the current message object in the upload progress callback, and the cancel button can trigger the following call. Windows and Flutter can continue to use the cancel flag above, or directly call the following method. Choose one cancel method for each upload task.
+
+:::if{props.platform=undefined}
+```java
+// sendingMessage is the message object that is still uploading.
+zim.cancelSendingMessage(sendingMessage, new ZIMSendingMessageCancelConfig(),
+    new ZIMSendingMessageCancelledCallback() {
+        @Override
+        public void onSendingMessageCancelled(ZIMError errorInfo) {
+            // Update the UI based on the cancel result; clean up the local file only after the user confirms giving up.
+        }
+    });
+```
+:::
+
+:::if{props.platform="ios|mac"}
+```objc
+ZIMSendingMessageCancelConfig *config = [[ZIMSendingMessageCancelConfig alloc] init];
+[zim cancelSendingMessage:sendingMessage config:config callback:^(ZIMError *errorInfo) {
+    // Update the UI based on the cancel result; clean up the local file only after the user confirms giving up.
+}];
+```
+:::
+
+:::if{props.platform="web"}
+```typescript
+// sendingMessage is the message object saved in onMessageAttached or the upload progress callback.
+zim.cancelSendingMessage(sendingMessage, {} as ZIMSendingMessageCancelConfig)
+  .then(() => { /* Update the cancel state; clean up the local file only after the user confirms giving up */ })
+  .catch((err: ZIMError) => { /* Show the reason for the cancellation failure */ });
+```
+:::
+
+:::if{props.platform="windows"}
+```cpp
+void CancelMediaSending(zim::ZIM* zim,
+                        std::shared_ptr<zim::ZIMMessage> message) {
+    zim->cancelSendingMessage(
+        message, zim::ZIMSendingMessageCancelConfig(),
+        [](const zim::ZIMError& errorInfo) {
+            (void)errorInfo;
+            if (errorInfo.code == zim::ZIM_ERROR_CODE_SUCCESS) {
+                // Cancel succeeded: the message state will become send failed
+            } else if (errorInfo.code ==
+                       zim::ZIM_ERROR_CODE_MESSAGE_MODULE_CANCEL_SENDING_MESSAGE_FAILED) {
+                // 6000207: currently not uploading, or the task has ended
+            }
+        });
+}
+```
+:::
+
+:::if{props.platform="flutter"}
+```dart
+Future<void> cancelMediaSending(ZIMMessage message) async {
+  final zim = ZIM.getInstance();
+  if (zim == null) {
+    return;
+  }
+
+  try {
+    await zim.cancelSendingMessage(
+      message,
+      ZIMSendingMessageCancelConfig(),
+    );
+    // Cancel succeeded: the message state will become send failed
+  } catch (e) {
+    if (e is ZIMError && e.code == 6000207) {
+      // Currently not uploading
+    }
+  }
+}
+```
+:::
+
+### Download the Original File on Demand
+
+The following code is triggered by the user clicking the file download entry; `message` is a received or successfully sent file / video message.
+
+:::if{props.platform=undefined}
+```java
+ZIMMediaDownloadConfig config = new ZIMMediaDownloadConfig();
+zim.downloadMediaFile(message, ZIMMediaFileType.ORIGINAL_FILE, config,
+    new ZIMMediaDownloadedCallback() {
+        @Override
+        public void onMediaDownloadingProgress(ZIMMessage message, long currentFileSize,
+            long totalFileSize) {
+            // Update the download progress.
+        }
+
+        @Override
+        public void onMediaDownloaded(ZIMMessage message, ZIMError errorInfo) {
+            if (errorInfo.code == ZIMErrorCode.SUCCESS) {
+                String localPath = ((ZIMMediaMessage) message).getFileLocalPath();
+                // Use the local file.
+            } else {
+                // Show the download failure reason, and provide a retry entry.
+            }
+        }
+    });
+```
+:::
+
+:::if{props.platform="ios|mac"}
+```objc
+ZIMMediaDownloadConfig *config = [[ZIMMediaDownloadConfig alloc] init];
+[zim downloadMediaFileWithMessage:(ZIMMediaMessage *)message
+                        fileType:ZIMMediaFileTypeOriginalFile
+                          config:config
+                        progress:^(ZIMMessage *message, unsigned long long currentFileSize,
+                                   unsigned long long totalFileSize) {
+    // Update the download progress.
+} callback:^(ZIMMessage *message, ZIMError *errorInfo) {
+    if (errorInfo.code == 0) {
+        NSString *localPath = ((ZIMMediaMessage *)message).fileLocalPath;
+        // Use the local file.
+    } else {
+        // Show the download failure reason, and provide a retry entry.
+    }
+}];
+```
+:::
+
+:::if{props.platform="web"}
+```typescript
+// message is a file or video message; the business side shows the download link as needed.
+renderDownloadLink(message.fileDownloadUrl);
+```
+:::
+
+:::if{props.platform="windows"}
+```cpp
+// Called after the user clicks download. message is the selected file or video message.
+void DownloadOriginalFile(zim::ZIM* zim,
+                          const std::shared_ptr<zim::ZIMMessage>& message) {
+    zim::ZIMMediaDownloadConfig config;
+    // When downloading within a combined message, use config.messageInfoIndex to specify the sub-file index
+
+    zim->downloadMediaFile(
+        message, zim::ZIM_MEDIA_FILE_TYPE_ORIGINAL_FILE, config,
+        [](std::shared_ptr<zim::ZIMMessage> /*message*/,
+           unsigned long long currentFileSize,
+           unsigned long long totalFileSize) {
+            (void)currentFileSize;
+            (void)totalFileSize;
+            // UI: download progress
+        },
+        [](std::shared_ptr<zim::ZIMMessage> downloadedMessage,
+           const zim::ZIMError& errorInfo) {
+            if (errorInfo.code != zim::ZIM_ERROR_CODE_SUCCESS) {
+                return;
+            }
+
+            auto mediaMessage =
+                std::static_pointer_cast<zim::ZIMMediaMessage>(
+                    downloadedMessage);
+            (void)mediaMessage;
+            // After a successful download, the local path is in mediaMessage->fileLocalPath
+            // play(mediaMessage->fileLocalPath);
+        });
+}
+```
+:::
+
+:::if{props.platform="flutter"}
+```dart
+// Called after the user clicks download. message is the selected file or video message.
+Future<void> downloadOriginalFile(ZIM zim, ZIMMessage message) async {
+  try {
+    final downloaded = await zim.downloadMediaFile(
+      message,
+      ZIMMediaFileType.originalFile,
+      ZIMMediaDownloadConfig(),
+      (
+        ZIMMessage msg,
+        int currentFileSize,
+        int totalFileSize,
+      ) {
+        // UI: download progress
+      },
+    );
+
+    final mediaMessage = downloaded.message as ZIMMediaMessage;
+    // After a successful download, the local path is in mediaMessage.fileLocalPath (the API type is dynamic)
+    final localPath = mediaMessage.fileLocalPath;
+    if (localPath is String) {
+      // play(localPath);
+    }
+  } catch (_) {
+    // Handle the download failure
+  }
+}
+```
+:::
+
+## Integration Best Practices
+
+- **Data usage warning on mobile networks**: for files close to the limit, provide a data usage notice or a Wi-Fi-only sending option, letting the user decide whether to continue.
+- **Unified task states**: distinguish uploading, sent, send failed, canceling, and canceled. During recovery, prevent the user from repeatedly submitting the same task.
+- **Verify weak-network and lifecycle scenarios**: focus on verifying the behavior under network interruption and recovery, retry after cancellation, local file loss, app exit, and multi-device SDK version differences.
+
+## FAQ
+
+<Accordion title="Why can't I send files over 100 MB after upgrading?" defaultOpen="false">
+Check whether the actually running SDK is 3.2.0 or later, and confirm that the business-side pre-send check's size threshold has been relaxed in sync.
+</Accordion>
+
+<Accordion title="Why is resumable upload not taking effect?" defaultOpen="false">
+Confirm the SDK version, resumable upload configuration, local records, and file accessibility. For the specific configuration method and recovery conditions, contact ZEGO Technical Support to confirm.
+</Accordion>
+
+<Accordion title="What should I do when the upload progress stays unchanged for a long time?" defaultOpen="false">
+Check the network and the final send result, and decide whether to recover based on the error type; avoid judging the task as failed based on progress alone.
+</Accordion>
+
+<Accordion title="Can parameter errors be recovered by retrying?" defaultOpen="false">
+Stop retrying first, check the file, message content, and conversation parameters, and send again after fixing them.
+</Accordion>
+
+<Accordion title="Why does the message still show send failed when the upload progress reaches 100%?" defaultOpen="false">
+After the upload completes, the message still needs to be delivered; the final state should be based on the send result callback, and the send must not be judged successful solely by the progress reaching 100%.
+</Accordion>
+
+<Accordion title="What should I do when downloading or playing a file returns 404?" defaultOpen="false">
+Check whether the message was sent successfully and whether the download URL is valid. In direct network file sending mode, the business side needs to restore the link or provide an alternative download source.
+</Accordion>
+
+<Accordion title="Why can't failed messages be resent after switching devices?" defaultOpen="false">
+Resending relies on the original local file; check whether the file still exists and is accessible. Successfully sent messages can download the file again through the download URL.
+</Accordion>
+
+<Accordion title="What should I do when older-version clients fail to receive or download large files?" defaultOpen="false">
+Verify the SDK versions and file sizes on both sides, and limit the file size according to actual support or guide users to upgrade.
+</Accordion>
